@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.5.1] - 2026-11-28
+
+### 🐛 Fixed
+
+- **No "Tools Used" line under a plan card on name-woken replies.** Replies held for a moment
+  before posting (name-woken channel messages) still printed the line under their plan card.
+
 ## [3.5.0] - 2026-11-23
 
 ### ✨ Added

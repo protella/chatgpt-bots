@@ -4793,9 +4793,6 @@ class TextHandlerMixin(_Host):
                                 and client.supports_native_streaming()
                                 and hasattr(client, "begin_native_stream")):
                             return None
-                        raw = stream_safe_text(body or "", final=True)
-                        if not raw.strip() or len(raw) > message_char_limit:
-                            return None     # longer replies keep today's path (no rolls)
                         # §F R1/R2: a buffered turn that wrote a plan carries the FINAL plan in
                         # this same message (chunks mode, so the plan and the body share it).
                         # Review 6: rendered from a COPY, so a stale refusal of this attempt
@@ -4803,6 +4800,13 @@ class TextHandlerMixin(_Host):
                         plan_chunks = (copy.deepcopy(step_cards).close(ENDING_DELIVERED)
                                        if step_cards is not None and step_cards.model_active
                                        else None)
+                        # The plan shows here, so the "Tools Used" line goes (owner rule, as on
+                        # the streamed path). Only here: a fallback send keeps it.
+                        if plan_chunks and tools_note and (body or "").endswith(tools_note):
+                            body = body[:-len(tools_note)]
+                        raw = stream_safe_text(body or "", final=True)
+                        if not raw.strip() or len(raw) > message_char_limit:
+                            return None     # longer replies keep today's path (no rolls)
                         if plan_chunks:
                             session = client.begin_native_stream(
                                 message.channel_id, effective_target, user_id=message.user_id,

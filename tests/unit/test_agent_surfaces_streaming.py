@@ -1030,6 +1030,24 @@ async def test_a_buffered_reply_carries_the_final_model_plan(monkeypatch):
     assert sdk.calls[1][1]["blocks"] == FOOTER
 
 
+@pytest.mark.asyncio
+async def test_a_buffered_reply_with_a_plan_drops_the_tools_line(monkeypatch):
+    monkeypatch.setattr(config, "slack_buffered_oneshot_stream", True)
+    sdk = _SDK()
+    rig = _planning_rig(monkeypatch, sdk, buffered=True)
+    real = rig.processor.openai_client.create_streaming_response_with_tool_loop
+
+    async def _with_search(*a, **kw):
+        out = await real(*a, **kw)
+        return {**out, "tools_used": ["web_search", "update_plan"]}
+
+    rig.processor.openai_client.create_streaming_response_with_tool_loop = _with_search
+    await rig.stream()
+    start = sdk.calls[0][1]
+    assert _titles(start["chunks"]) == ["Finding the launch notes (2 of 2 done)"]
+    assert "Tools Used" not in start["chunks"][-1]["text"]
+
+
 class _JobDispatchOpenAI(SiteOpenAI):
     """One tool round that dispatches a background job — the job claiming its ack through the
     turn's seam exactly as `start_background_job` does — and the model's own ack text."""
