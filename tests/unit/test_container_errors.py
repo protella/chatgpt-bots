@@ -9,6 +9,7 @@ a wedge, or a plain bad request would spend a sandbox replacement on itself.
 """
 from unittest.mock import MagicMock
 
+import httpx2
 import openai
 
 from openai_client.container_errors import (auto_container, demote_container_tools,
@@ -31,7 +32,7 @@ def _status_error(cls, status):
 class TestIsContainerWedged:
 
     def test_the_measured_wedged_error_is_detected(self):
-        exc = openai.APIError(WEDGED_MESSAGE, request=None, body=WEDGED_BODY)
+        exc = openai.APIError(WEDGED_MESSAGE, request=httpx2.Request("POST", "https://api.openai.com/v1/responses"), body=WEDGED_BODY)
         assert getattr(exc, "status_code", None) is None   # the real streaming shape
         assert is_container_wedged(exc) is True
         assert is_container_gone(exc) is False             # it is still very much alive

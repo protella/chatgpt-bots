@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.5.2] - 2026-12-07
+
+### 🔧 Changed
+
+- **Dependencies:** every pin bumped to its latest release, including openai 3.65.0, slack-sdk
+  3.49.0, slack-bolt 1.31.0, pypdf 7.3.0, lxml 6.2.1, pandas 3.1.2 and cryptography 51.0.1.
+
 ## [3.5.1] - 2026-11-28
 
 ### 🐛 Fixed

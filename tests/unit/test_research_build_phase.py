@@ -10,6 +10,7 @@ sink and its own delivery path". This is that sink. The properties worth defendi
 * files publish AFTER the report, so the thread reads card → report → deck;
 * the card's terminal state reflects what SHIPPED, never what the model claimed.
 """
+import httpx2
 import hashlib
 import io
 import itertools
@@ -331,7 +332,7 @@ class TestBuildPhase:
 def _transient_stream_error(message="An error occurred while processing your request."):
     """The live failure (job 5e58a49b615f): a Responses SSE stream that died 281s into a build
     and surfaced as a BARE openai.APIError — no status code, no response object at all."""
-    return openai.APIError(message, request=None, body=None)
+    return openai.APIError(message, request=httpx2.Request("POST", "https://api.openai.com/v1/responses"), body=None)
 
 
 def _status_error(cls, status):
@@ -813,7 +814,7 @@ _WEDGED_MESSAGE = "There was an issue with your request. Please check your input
 
 def _wedged_stream_error():
     """The measured shape: a status-less APIError carrying the API's generic body."""
-    return openai.APIError(_WEDGED_MESSAGE, request=None,
+    return openai.APIError(_WEDGED_MESSAGE, request=httpx2.Request("POST", "https://api.openai.com/v1/responses"),
                            body={"type": "invalid_request_error", "code": None,
                                  "message": _WEDGED_MESSAGE, "param": None})
 

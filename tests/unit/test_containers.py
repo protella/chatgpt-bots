@@ -9,6 +9,7 @@ The behaviours worth defending, in rough order of how much they'd hurt to get wr
    uploaded, a restart mid-conversation re-posts turn 1's chart on turn 2.
 4. Staleness is computed in SQL (UTC), never against Python's local clock.
 """
+import httpx2
 import sqlite3
 import tempfile
 from unittest.mock import AsyncMock, MagicMock
@@ -779,7 +780,7 @@ class TestStreamingContainerDeath:
 
     def test_real_openai_api_error_class_is_detected(self):
         from openai import APIError
-        exc = APIError("Container with id 'cntr_abc' not found.", request=None, body=None)
+        exc = APIError("Container with id 'cntr_abc' not found.", request=httpx2.Request("POST", "https://api.openai.com/v1/responses"), body=None)
         assert getattr(exc, "status_code", None) is None
         assert is_container_gone(exc) is True
 
