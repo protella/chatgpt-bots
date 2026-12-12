@@ -403,12 +403,12 @@ async def test_an_old_modal_submission_preserves_the_new_fields(capability_db):
 
 
 def test_a_retired_channel_model_renders_as_its_successor(monkeypatch):
-    """A channel row still naming gpt-6.2-astra shows (and so re-saves) gpt-6.3-astra, not
+    """A channel row still naming gpt-6-astra shows (and so re-saves) gpt-6.3-astra, not
     inherit; a NULL model stays inherit. The workspace default is pinned to Luna so the successor
     cannot pass as the default fallback."""
     monkeypatch.setattr(config, "gpt_model", "gpt-6-luna")
     view = _capability_modal().build_channel_settings_modal(
-        "C1", {"model": "gpt-6.2-astra"}, "tag_only")
+        "C1", {"model": "gpt-6-astra"}, "tag_only")
     block = next(b for b in view["blocks"] if b.get("block_id") == "channel_model_block")
     assert block["element"]["initial_option"]["value"] == "gpt-6.3-astra"
     view = _capability_modal().build_channel_settings_modal("C1", {"model": None}, "tag_only")
@@ -421,13 +421,13 @@ def test_a_retired_channel_model_renders_as_its_successor(monkeypatch):
                                            ("inherit", None)])
 async def test_a_stale_channel_submission_saves_the_successor(capability_db, monkeypatch,
                                                               effort, saved):
-    """A channel modal rendered before gpt-6.2-astra retired submits that id after the deploy;
+    """A channel modal rendered before gpt-6-astra retired submits that id after the deploy;
     it lands as gpt-6.3-astra, and an explicit `none`/`minimal` with it is translated for that
     model (inherit stays NULL). Default pinned to Luna, as above. Channels have no fast tier."""
     monkeypatch.setattr(config, "gpt_model", "gpt-6-luna")
     host = _settings_host(capability_db)
     state = {
-        "channel_model_block": {"channel_model": {"selected_option": {"value": "gpt-6.2-astra"}}},
+        "channel_model_block": {"channel_model": {"selected_option": {"value": "gpt-6-astra"}}},
         "channel_effort_block": {"channel_reasoning_effort": {"selected_option": {"value": effort}}},
         "channel_verbosity_block": {"channel_verbosity": {"selected_option": {"value": "inherit"}}},
         "participation_block": {"participation_level": {"selected_option": {"value": "on"}}},
@@ -487,7 +487,9 @@ async def test_a_stale_channel_submission_saves_the_successor(capability_db, mon
 # RE-PINNED 2026-12-11 (gpt-6.3-astra replaces gpt-6.2-astra). The delta is the first picker row's
 # value and label only: substituting the old gpt-6.2-astra id and label back reproduces
 # 23517242…8d560580.
-_PERSONAL_MODAL_GOLDEN = "84998e1e2e8383accefdb07bf0452eb976b5f37a3709429b8b10c0ebc22632b9"
+# RE-PINNED 2026-12-12 (gpt-6.2-astra back in the picker as "Previous version"). The delta is that
+# one new picker row only: stripping the gpt-6.2-astra option reproduces 84998e1e…c22632b9.
+_PERSONAL_MODAL_GOLDEN = "f42c17cd3e4d365c3ffa7156d2b838f940ed456e540da51f8659b6634630e54c"
 
 
 @pytest.mark.asyncio

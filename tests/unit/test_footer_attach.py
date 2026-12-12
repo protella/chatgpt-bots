@@ -159,9 +159,9 @@ def test_pure_chrome_messages_still_skipped():
 
 
 def test_a_retired_model_footer_is_still_chrome():
-    # A footer posted while gpt-6.2-astra was current keeps its bare-id fallback text after the
+    # A footer posted while gpt-6-astra was current keeps its bare-id fallback text after the
     # model leaves the lineup; the history rebuild must still skip it.
-    assert _is_ui_helper_message({"text": "gpt-6.2-astra", "blocks": [_chrome_block()]}) is True
+    assert _is_ui_helper_message({"text": "gpt-6-astra", "blocks": [_chrome_block()]}) is True
 
 
 def test_content_with_attached_chrome_is_kept():

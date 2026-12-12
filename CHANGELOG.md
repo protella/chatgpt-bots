@@ -12,9 +12,10 @@ All notable changes to this project will be documented in this file.
 
 ### 🔧 Changed
 
-- **GPT-6.2 Astra is retired.** Saved user, thread and channel picks move to GPT-6.3 Astra
-  automatically, and a retired model id in `.env` (`GPT_MODEL`, `UTILITY_MODEL`,
-  `WEB_SEARCH_MODEL`) now maps to its successor with a warning instead of stopping the bot.
+- **Everyone on GPT-6.2 Astra moves to GPT-6.3 Astra once.** Saved user, thread and channel
+  picks move automatically; GPT-6.2 Astra stays in the model picker, so picking it again sticks.
+- A retired model id in `.env` (`GPT_MODEL`, `UTILITY_MODEL`, `WEB_SEARCH_MODEL`) now maps to its
+  successor with a warning instead of stopping the bot.
 - **Dependencies:** openai 3.67.0.
 
 ## [3.5.2] - 2026-12-07

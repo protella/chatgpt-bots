@@ -2094,7 +2094,7 @@ class DatabaseManager(LoggerMixin):
         Runs AFTER `_migrate_gpt6`, which is the ordering both parts now depend on
         (see the comment at the call site in `_run_migrations`).
 
-        Two parts, both safe to run on every startup:
+        Three parts, all safe to run on every startup:
         1. ONE-TIME (sentinel `gpt56_migrated` column, same pattern as the
            gpt55/gpt-image-2 swaps): move EVERYONE's default model to
            gpt-5.6-sol with medium reasoning. Users can re-customize globally
@@ -2103,13 +2103,16 @@ class DatabaseManager(LoggerMixin):
            ran just before and carried every user's chosen effort forward, so this
            historical reset would only throw that away. The sentinel column is still
            planted (the branch must never re-evaluate) and the UPDATE is skipped.
-        2. EVERY-STARTUP normalizer: only the models in
+        2. ONE-TIME (sentinel `astra63_migrated`, owner 2026-12-12): every user pref,
+           thread override and channel setting on gpt-6.2-astra moves to gpt-6.3-astra.
+           6.2 Astra stays selectable, so a pick made after the sentinel exists is kept.
+        3. EVERY-STARTUP normalizer: only the models in
            `config.SUPPORTED_CHAT_MODELS` are selectable; any other stored
            model (user prefs or per-thread overrides) coerces to
            `config.gpt_model`, and stored reasoning efforts a model rejects are
            clamped (`minimal` is a 400 on 5.6 and gpt-6-luna -> none; `max`
            doesn't exist on 5.5 -> xhigh; the selectable models with no `none` on
-           their ladder — gpt-6.3-astra and gpt-6.2-sol today — reject both
+           their ladder — gpt-6.3-astra, gpt-6.2-astra and gpt-6.2-sol today — reject both
            `none` and `minimal` -> low). That clamp is keyed on exactly those models,
            derived from the live lineup through `config.effort_ladder`: Luna accepts
            `none`, and a family-wide match would rewrite it on every boot.
@@ -2126,7 +2129,7 @@ class DatabaseManager(LoggerMixin):
            literal list silently resets every user off any newly added model on
            the next restart.
 
-        Both parts are individually isolated: a failure in the one-time swap must
+        All parts are individually isolated: a failure in a one-time swap must
         not take the every-startup normalizers down with it, since those are what
         keep the API layer from ever seeing a dropped model or a rejected effort.
         """
@@ -2163,6 +2166,50 @@ class DatabaseManager(LoggerMixin):
                         f"gpt-5.6-sol with medium reasoning"
                     )
 
+        with self._migration_step("gpt-6.3 astra move"):
+            cursor = self.conn.execute("PRAGMA table_info(user_preferences)")
+            columns = [col[1] for col in cursor.fetchall()]
+            if 'astra63_migrated' not in columns:
+                # ONE transaction (the connection is autocommit): the renames and the sentinel
+                # column land together or not at all, so a failure never strands the sentinel
+                # with the move unfinished. Efforts need no change: 6.2 and 6.3 Astra share
+                # the low..max ladder.
+                old_model, new_model = "gpt-6.2-astra", "gpt-6.3-astra"
+                if self.conn.in_transaction:
+                    self.conn.commit()
+                self.conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cursor = self.conn.execute(
+                        "UPDATE user_preferences SET model = ? WHERE model = ?",
+                        (new_model, old_model))
+                    users_moved = cursor.rowcount
+                    cursor = self.conn.execute(
+                        """
+                        UPDATE threads
+                        SET config_json = json_set(config_json, '$.model', ?)
+                        WHERE config_json IS NOT NULL
+                          AND json_extract(config_json, '$.model') = ?
+                        """,
+                        (new_model, old_model))
+                    threads_moved = cursor.rowcount
+                    cursor = self.conn.execute(
+                        "UPDATE channel_settings SET model = ? WHERE model = ?",
+                        (new_model, old_model))
+                    channels_moved = cursor.rowcount
+                    self.conn.execute("""
+                        ALTER TABLE user_preferences
+                        ADD COLUMN astra63_migrated INTEGER DEFAULT 0
+                    """)
+                    self.conn.execute("COMMIT")
+                except Exception:
+                    self.conn.rollback()
+                    raise
+                self.log_info(
+                    f"DB: One-time GPT-6.3 Astra move — {old_model} -> {new_model} for "
+                    f"{users_moved} user(s), {threads_moved} thread override(s) and "
+                    f"{channels_moved} channel setting(s)"
+                )
+
         with self._migration_step("chat model normalizers"):
             # Built from config at run time, NOT from a literal: this step runs on every
             # migration pass, so a hard-coded allowlist resets users off any model added
@@ -2174,9 +2221,10 @@ class DatabaseManager(LoggerMixin):
 
             supported_models = list(SUPPORTED_CHAT_MODELS)
             model_placeholders = ", ".join("?" for _ in supported_models)
-            # The selectable models whose ladder has no `none` (gpt-6.3-astra, gpt-6.2-sol): the
-            # none/minimal -> low clamps below key on this live list, so a new release joins
-            # them without another literal. Retired ids are not in it; they are renamed first.
+            # The selectable models whose ladder has no `none` (gpt-6.3-astra, gpt-6.2-astra,
+            # gpt-6.2-sol): the none/minimal -> low clamps below key on this live list, so a new
+            # release joins them without another literal. Retired ids are not in it; they are
+            # renamed first.
             no_none_models = [m for m in supported_models if "none" not in effort_ladder(m)]
             no_none_placeholders = ", ".join("?" for _ in no_none_models)
             no_none_names = "/".join(no_none_models)
@@ -2186,7 +2234,7 @@ class DatabaseManager(LoggerMixin):
             # Successor rename, BEFORE the dropped-model reset below: a retired model has left
             # the allowlist, and without this the reset would move its users to the workspace
             # default instead of to the same tier's successor (gpt-6-sol / gpt-6.1-sol ->
-            # gpt-6.2-sol, gpt-6-astra / gpt-6.2-astra -> gpt-6.3-astra;
+            # gpt-6.2-sol, gpt-6-astra -> gpt-6.3-astra;
             # config.RETIRED_MODEL_SUCCESSORS).
             # Idempotent — once renamed, nothing matches. Efforts are left to the clamps below,
             # which run later in this same step against the new name.

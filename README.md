@@ -200,6 +200,7 @@ All chat models share a 1.05M-token context window and prompt caching. Users pic
 | Model | Role |
 |---|---|
 | `gpt-6.3-astra` | Most capable - **the default** |
+| `gpt-6.2-astra` | Previous Astra release |
 | `gpt-6.2-sol` | Complex work at lower cost |
 | `gpt-6.1-terra` | Balanced, everyday work |
 | `gpt-6-luna` | Fast and affordable; also runs the bot's internal utility calls |
@@ -210,7 +211,7 @@ All chat models share a 1.05M-token context window and prompt caching. Users pic
 | `gpt-image-2` | Image generation and editing |
 
 Reasoning effort runs `none → low → medium → high → xhigh → max` on GPT-6 Luna, GPT-6.1 Terra and the 5.6
-family; GPT-6.3 Astra and GPT-6.2 Sol have no `none`, and gpt-5.5 has no `max` (the settings modal adapts the list
+family; GPT-6.3 Astra, GPT-6.2 Astra and GPT-6.2 Sol have no `none`, and gpt-5.5 has no `max` (the settings modal adapts the list
 to the chosen model).
 
 ### Token budget

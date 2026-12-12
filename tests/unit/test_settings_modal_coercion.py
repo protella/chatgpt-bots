@@ -364,7 +364,7 @@ class TestFastTierExtraction:
 
 
 class TestStalePersonalModal:
-    """A modal opened before gpt-6.2-astra retired can still be rendered from a stored pick or
+    """A modal opened before gpt-6-astra retired can still be rendered from a stored pick or
     submitted afterwards: both land on the successor, and a fast opt-in survives."""
 
     @pytest.fixture(autouse=True)
@@ -378,14 +378,14 @@ class TestStalePersonalModal:
         from unittest.mock import AsyncMock
         modal = SettingsModal(db=AsyncMock())
         view = await modal.build_settings_modal(
-            "U1", "trigger-1", current_settings={"model": "gpt-6.2-astra"})
+            "U1", "trigger-1", current_settings={"model": "gpt-6-astra"})
         model_block = next(b for b in view["blocks"] if b.get("block_id") == "model_block")
         assert model_block["accessory"]["initial_option"]["value"] == "gpt-6.3-astra"
 
     def test_a_retired_submission_saves_the_successor_and_keeps_fast(self):
         modal = SettingsModal(db=MagicMock())
         extracted = modal.extract_form_values({"values": {
-            "model_block": {"model_select": {"selected_option": {"value": "gpt-6.2-astra"}}},
+            "model_block": {"model_select": {"selected_option": {"value": "gpt-6-astra"}}},
             "service_tier_block": {"service_tier": {"selected_options": [{"value": "fast"}]}},
         }})
         validated = modal.validate_settings(extracted)

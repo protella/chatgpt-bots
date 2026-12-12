@@ -818,7 +818,7 @@ class TestGpt6Astra:
         from config import SUPPORTED_CHAT_MODELS
         assert SUPPORTED_CHAT_MODELS[0] == "gpt-6.3-astra"
 
-    @pytest.mark.parametrize("model", ["gpt-6.3-astra", "gpt-6.2-sol"])
+    @pytest.mark.parametrize("model", ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])
     def test_the_ladder_has_no_none(self, model):
         from config import effort_ladder
         ladder = effort_ladder(model)
@@ -877,7 +877,7 @@ class TestGpt6Astra:
     def test_the_knowledge_cutoff_is_registered(self):
         from config import MODEL_KNOWLEDGE_CUTOFFS
         assert MODEL_KNOWLEDGE_CUTOFFS["gpt-6.3-astra"] == "May 18, 2026"
-        assert "gpt-6.2-astra" not in MODEL_KNOWLEDGE_CUTOFFS
+        assert MODEL_KNOWLEDGE_CUTOFFS["gpt-6.2-astra"] == "May 18, 2026"
         assert MODEL_KNOWLEDGE_CUTOFFS["gpt-6.2-sol"] == "June 1, 2026"
         assert MODEL_KNOWLEDGE_CUTOFFS["gpt-6.1-terra"] == "June 1, 2026"
 
@@ -900,7 +900,7 @@ class TestRetiredModelIds:
     def _retired_warnings(caplog):
         return [r.getMessage() for r in caplog.records if "Retired model" in r.getMessage()]
 
-    @pytest.mark.parametrize("retired", ["gpt-6.2-astra", "gpt-6-astra"])
+    @pytest.mark.parametrize("retired", ["gpt-6-astra"])
     def test_a_retired_gpt_model_maps_before_validate_and_warns_once(
             self, mock_env, monkeypatch, caplog, retired):
         monkeypatch.setenv("GPT_MODEL", retired)
@@ -929,7 +929,7 @@ class TestRetiredModelIds:
             config.validate()
 
     def test_web_search_model_maps_and_empty_stays_empty(self, mock_env, monkeypatch, caplog):
-        monkeypatch.setenv("WEB_SEARCH_MODEL", "gpt-6.2-astra")
+        monkeypatch.setenv("WEB_SEARCH_MODEL", "gpt-6-astra")
         with caplog.at_level("WARNING", logger="bot.config"):
             config = BotConfig()
             assert config.web_search_model == "gpt-6.3-astra"
@@ -952,8 +952,8 @@ class TestRetiredModelIds:
 
     def test_two_settings_sharing_one_retired_id_warn_once_naming_both(
             self, mock_env, monkeypatch, caplog):
-        monkeypatch.setenv("GPT_MODEL", "gpt-6.2-astra")
-        monkeypatch.setenv("UTILITY_MODEL", "gpt-6.2-astra")
+        monkeypatch.setenv("GPT_MODEL", "gpt-6-astra")
+        monkeypatch.setenv("UTILITY_MODEL", "gpt-6-astra")
         monkeypatch.setenv("WEB_SEARCH_MODEL", "")
         with caplog.at_level("WARNING", logger="bot.config"):
             config = BotConfig()
@@ -962,10 +962,10 @@ class TestRetiredModelIds:
         warnings = self._retired_warnings(caplog)
         assert len(warnings) == 1
         assert "GPT_MODEL" in warnings[0] and "UTILITY_MODEL" in warnings[0]
-        assert "gpt-6.2-astra" in warnings[0] and "gpt-6.3-astra" in warnings[0]
+        assert "gpt-6-astra" in warnings[0] and "gpt-6.3-astra" in warnings[0]
 
     def test_different_retired_ids_warn_separately(self, mock_env, monkeypatch, caplog):
-        monkeypatch.setenv("GPT_MODEL", "gpt-6.2-astra")
+        monkeypatch.setenv("GPT_MODEL", "gpt-6-astra")
         monkeypatch.setenv("UTILITY_MODEL", "gpt-6-luna")
         monkeypatch.setenv("WEB_SEARCH_MODEL", "gpt-6.1-sol")
         with caplog.at_level("WARNING", logger="bot.config"):
@@ -976,16 +976,22 @@ class TestRetiredModelIds:
         assert len(warnings) == 2
         gpt = next(w for w in warnings if "GPT_MODEL" in w)
         search = next(w for w in warnings if "WEB_SEARCH_MODEL" in w)
-        assert "gpt-6.2-astra" in gpt and "gpt-6.3-astra" in gpt
+        assert "gpt-6-astra" in gpt and "gpt-6.3-astra" in gpt
         assert "gpt-6.1-sol" in search and "gpt-6.2-sol" in search
 
     def test_every_successor_is_supported_and_never_itself_retired(self):
         from config import RETIRED_MODEL_SUCCESSORS, SUPPORTED_CHAT_MODELS
         assert set(RETIRED_MODEL_SUCCESSORS) == {
-            "gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6.2-astra"}
+            "gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra"}
         for successor in RETIRED_MODEL_SUCCESSORS.values():
             assert successor in SUPPORTED_CHAT_MODELS
             assert successor not in RETIRED_MODEL_SUCCESSORS
+
+    def test_gpt_6_2_astra_is_selectable_not_retired(self):
+        """Owner, 2026-12-12: 6.2 Astra stays in the picker; its users moved to 6.3 once (DB)."""
+        from config import RETIRED_MODEL_SUCCESSORS, SUPPORTED_CHAT_MODELS
+        assert "gpt-6.2-astra" in SUPPORTED_CHAT_MODELS
+        assert "gpt-6.2-astra" not in RETIRED_MODEL_SUCCESSORS
 
 
 class TestFastTierPreference:
@@ -994,7 +1000,8 @@ class TestFastTierPreference:
     def test_fast_tier_eligible_models(self):
         from config import FAST_SERVICE_TIER_MODELS
         assert FAST_SERVICE_TIER_MODELS == frozenset(
-            {"gpt-5.6-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.2-sol"})
+            {"gpt-5.6-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.2-astra",
+             "gpt-6.2-sol"})
         assert "gpt-5.6-luna" not in FAST_SERVICE_TIER_MODELS
         assert "gpt-5.5" not in FAST_SERVICE_TIER_MODELS
 

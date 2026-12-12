@@ -1,4 +1,4 @@
-"""Model lineup — gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna, the GPT-5.6 family (sol/terra/luna) and gpt-5.5 are
+"""Model lineup — gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna, the GPT-5.6 family (sol/terra/luna) and gpt-5.5 are
 the selectable chat models; gpt-6-luna doubles as the utility model. Covers the supported-model
 surface (picker, validation, token limits) and the startup migrations/normalizers for
 stale user/thread model selections (one-time everyone->sol swap + every-startup clamp).
@@ -45,8 +45,8 @@ def modal():
 
 def test_knowledge_cutoffs_only_supported_models():
     assert set(MODEL_KNOWLEDGE_CUTOFFS) == {
-        "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.6-sol",
-        "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "default"
+        "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+        "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "default"
     }
 
 
@@ -58,8 +58,8 @@ def test_model_picker_offers_supported_lineup(modal):
     model_block = next(b for b in blocks if b.get("block_id") == "model_block")
     options = [o["value"] for o in model_block["accessory"]["options"]]
     assert options == SUPPORTED_CHAT_MODELS
-    assert options == ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
-                       "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"]
+    assert options == ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra",
+                       "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"]
 
 
 def test_modal_keeps_gpt55_selectable(modal):
@@ -341,7 +341,7 @@ def test_the_normalizer_renames_gpt6_sol_to_its_successor(temp_db, monkeypatch):
     from config import config as bot_config
     monkeypatch.setattr(bot_config, "gpt_model", "gpt-6-luna")
     retired = [("gpt-6-sol", "gpt-6.2-sol"), ("gpt-6.1-sol", "gpt-6.2-sol"),
-               ("gpt-6-astra", "gpt-6.3-astra"), ("gpt-6.2-astra", "gpt-6.3-astra")]
+               ("gpt-6-astra", "gpt-6.3-astra")]
     temp_db._run_migrations()
     expected_users, expected_threads, expected_channels = {}, {}, {}
     for n, (old, new) in enumerate(retired):
@@ -437,6 +437,57 @@ def test_the_normalizer_clamps_a_gpt62_none_to_low(temp_db, model):
             "SELECT channel_id, model, reasoning_effort FROM channel_settings")
     }
     assert channels == {"C1": (model, "low"), "C2": (model, "low"), "C3": (model, "high")}
+
+# --- one-time GPT-6.3 Astra move (owner, 2026-12-12: 6.2 Astra users move once, 6.2 stays) ---
+
+def _seed_gpt62_astra(db):
+    _insert_user(db, "U1", "gpt-6.2-astra", "max")
+    _insert_user(db, "U2", "gpt-6.2-sol", "high")
+    db.conn.execute(
+        "INSERT INTO threads (thread_id, channel_id, thread_ts, config_json) VALUES (?, ?, ?, ?)",
+        ("C1:1", "C1", "1", json.dumps({"model": "gpt-6.2-astra", "verbosity": "high"})))
+    db.conn.execute(
+        "INSERT INTO channel_settings (channel_id, model, reasoning_effort) VALUES (?, ?, ?)",
+        ("C1", "gpt-6.2-astra", "xhigh"))
+
+
+def _model_state(db):
+    users = {r["slack_user_id"]: (r["model"], r["reasoning_effort"]) for r in db.conn.execute(
+        "SELECT slack_user_id, model, reasoning_effort FROM user_preferences")}
+    cfg = json.loads(db.conn.execute(
+        "SELECT config_json FROM threads WHERE thread_id = 'C1:1'").fetchone()["config_json"])
+    chan = db.conn.execute(
+        "SELECT model, reasoning_effort FROM channel_settings WHERE channel_id = 'C1'").fetchone()
+    return users, cfg, (chan["model"], chan["reasoning_effort"])
+
+
+def test_the_astra63_move_runs_once_and_plants_its_sentinel(temp_db):
+    """A database from before the move: every 6.2 Astra user, thread and channel lands on 6.3
+    Astra with its effort intact; other models are untouched; the sentinel is planted."""
+    temp_db.conn.execute("ALTER TABLE user_preferences DROP COLUMN astra63_migrated")
+    _seed_gpt62_astra(temp_db)
+    temp_db._run_migrations()
+
+    users, cfg, chan = _model_state(temp_db)
+    assert users == {"U1": ("gpt-6.3-astra", "max"), "U2": ("gpt-6.2-sol", "high")}
+    assert cfg == {"model": "gpt-6.3-astra", "verbosity": "high"}
+    assert chan == ("gpt-6.3-astra", "xhigh")
+    columns = [c[1] for c in temp_db.conn.execute("PRAGMA table_info(user_preferences)")]
+    assert "astra63_migrated" in columns
+
+
+def test_a_gpt62_astra_pick_after_the_move_is_kept(temp_db):
+    """6.2 Astra stays selectable: a pick made once the sentinel exists survives later boots."""
+    temp_db._run_migrations()
+    _seed_gpt62_astra(temp_db)
+    temp_db._run_migrations()
+    temp_db._run_migrations()
+
+    users, cfg, chan = _model_state(temp_db)
+    assert users == {"U1": ("gpt-6.2-astra", "max"), "U2": ("gpt-6.2-sol", "high")}
+    assert cfg == {"model": "gpt-6.2-astra", "verbosity": "high"}
+    assert chan == ("gpt-6.2-astra", "xhigh")
+
 
 # --- one-time GPT-6 Astra migration (everyone -> astra, effort preserved) ---
 # The swap still writes gpt-6-astra; the every-boot normalizer that follows it in the same
