@@ -114,11 +114,12 @@ def pipeline_status(stage: str, default: str, **fmt) -> str:
 
 
 # Model knowledge cutoff dates
-# Supported models: gpt-6.2-astra (default), gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna, gpt-5.6-sol, gpt-5.6-terra,
+# Supported models: gpt-6.3-astra (default), gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna, gpt-5.6-sol, gpt-5.6-terra,
 # gpt-5.6-luna, gpt-5.5 (gpt-6-luna doubles as the utility model)
 MODEL_KNOWLEDGE_CUTOFFS = {
-    # GPT-6.2 Astra + Sol (1.05M context, 128K max output, released November 17, 2026)
-    "gpt-6.2-astra": "May 18, 2026",
+    # GPT-6.3 Astra (1.05M context, 128K max output, verified December 11, 2026)
+    "gpt-6.3-astra": "May 18, 2026",
+    # GPT-6.2 Sol (1.05M context, 128K max output, released November 17, 2026)
     "gpt-6.2-sol": "June 1, 2026",
     "gpt-6.1-terra": "June 1, 2026",
     "gpt-6-luna": "May 18, 2026",
@@ -136,7 +137,7 @@ MODEL_KNOWLEDGE_CUTOFFS = {
 }
 
 # The full user-selectable model set (order = modal display order)
-SUPPORTED_CHAT_MODELS = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+SUPPORTED_CHAT_MODELS = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
                          "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"]
 
 # What OPENAI_SERVICE_TIER may say. `standard` is OUR name for "send no service_tier at all" —
@@ -146,19 +147,35 @@ SUPPORTED_CHAT_MODELS = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6
 SUPPORTED_SERVICE_TIERS = ("standard", "fast")
 # All verified live: `service_tier="fast"` returns 200 on each (5.6-sol/astra 2026-09-08;
 # gpt-6-luna 2026-09-23; gpt-6.1-sol 2026-09-29; gpt-6.1-terra 2026-10-28; gpt-6.2-astra and
-# gpt-6.2-sol 2026-11-17; served tier echoes `fast`).
+# gpt-6.2-sol 2026-11-17; gpt-6.3-astra 2026-12-11; served tier echoes `fast`).
 FAST_SERVICE_TIER_MODELS = frozenset({"gpt-5.6-sol", "gpt-6.1-terra", "gpt-6-luna",
-                                      "gpt-6.2-astra", "gpt-6.2-sol"})
+                                      "gpt-6.3-astra", "gpt-6.2-sol"})
 
 # A retired chat model -> the model that replaced it (owner, 2026-11-17: everyone on GPT-6 Astra
-# or GPT-6.1 Sol moves to the 6.2 release of the same tier, chosen or not). Read by the every-boot
-# DB normalizer (user prefs, thread overrides, channel settings). gpt-6-sol goes straight to the
-# current Sol rather than through 6.1.
+# or GPT-6.1 Sol moves to the 6.2 release of the same tier, chosen or not; 2026-12-11: the same
+# for GPT-6.2 Astra -> GPT-6.3 Astra). Read by the every-boot DB normalizer (user prefs, thread
+# overrides, channel settings) and, through `canonical_model`, by config construction, the
+# composed thread config and the settings modals. Every entry points straight at the CURRENT
+# successor (gpt-6-sol and gpt-6-astra skip the intermediate releases), so one lookup is always
+# enough: nothing here chains.
 RETIRED_MODEL_SUCCESSORS = {
     "gpt-6-sol": "gpt-6.2-sol",
     "gpt-6.1-sol": "gpt-6.2-sol",
-    "gpt-6-astra": "gpt-6.2-astra",
+    "gpt-6-astra": "gpt-6.3-astra",
+    "gpt-6.2-astra": "gpt-6.3-astra",
 }
+
+
+def canonical_model(model: Optional[str]) -> Optional[str]:
+    """`model` with a retired id replaced by its successor; anything else unchanged.
+
+    ONE exact, single-step lookup in `RETIRED_MODEL_SUCCESSORS` (which never chains), shared by
+    every place a stored or configured model id can still name a retired release. None and the
+    empty string pass through as they are, so "inherit" and "no override" keep their meaning.
+    """
+    if not model:
+        return model
+    return RETIRED_MODEL_SUCCESSORS.get(model, model)
 
 # The image models a channel or a person may select. Promoted here from the literal that used to
 # live inside the personal modal so the modal's option list and the channel resolver's allowlist
@@ -179,6 +196,9 @@ SUPPORTED_VERBOSITIES = ("low", "medium", "high")
 # GPT-6.1 Sol verified live 2026-09-29: Astra's exact ladder (`none` and `minimal` both 400).
 # GPT-6.2 Astra and GPT-6.2 Sol verified live 2026-11-17: the same ladder (`none`/`minimal` 400,
 # temperature 400, verbosity / configuration_update / fast tier / prompt_cache_options all 200).
+# GPT-6.3 Astra verified live 2026-12-11: the same ladder again (`none`/`minimal` 400;
+# temperature=0.7 and top_p=0.9 400, temperature=1.0 tolerated; verbosity / configuration_update /
+# fast tier / prompt_cache_options all 200).
 # GPT-6 Luna verified live 2026-09-23: it carries the 5.6 ladder (`none` legal, `minimal` 400),
 # so GPT6_EFFORTS is the Astra/6.1-Sol ladder, not the family's. GPT-6.1 Terra verified live
 # 2026-10-28: Luna's shape (`none` legal, `minimal` 400, sampling only at `none`).
@@ -197,20 +217,23 @@ MIGRATED_EFFORTS = frozenset({"none", "minimal"})
 
 
 def _no_none_ladder(model: str) -> bool:
-    """Whether `model` is on the ladder without `none`: Astra, 6.1 Sol and both 6.2 models.
+    """Whether `model` is on the ladder without `none`: every Astra, 6.1 Sol and 6.2 Sol.
 
     ONE predicate, shared by `effort_ladder`, `clamp_effort` and `supports_sampling`. Astra and
     gpt-6.1-sol (verified live 2026-09-29: `none`/`minimal` 400, sampling 400), gpt-6.2-astra and
-    gpt-6.2-sol (both verified live 2026-11-17, same shape) are the named
-    exceptions; Luna, 6.1 Terra and any other `gpt-6*` carry the full `none..max` ladder, so a
-    `startswith("gpt-6")` test here would clamp their legal `none` away.
+    gpt-6.2-sol (both verified live 2026-11-17, same shape) and gpt-6.3-astra (2026-12-11, same
+    shape) are the named exceptions; Luna, 6.1 Terra and any other `gpt-6*` carry the full
+    `none..max` ladder, so a `startswith("gpt-6")` test here would clamp their legal `none` away.
+    Retired ids stay listed: they still pass through `clamp_effort` while being migrated.
     """
-    return (model or "").startswith(("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"))
+    return (model or "").startswith(("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol",
+                                     "gpt-6.3-astra"))
 
 
 def effective_channel_model(stored: Optional[str], fallback: str) -> str:
-    """The chat model a channel ACTUALLY runs on: the stored one when it is still selectable,
-    the workspace default otherwise.
+    """The chat model a channel ACTUALLY runs on: the stored one when it is still selectable, its
+    successor when it is a recognized retired id (`canonical_model`), the workspace default
+    otherwise (NULL or an unknown id).
 
     ONE definition, called by both the capability resolver and the settings modal. They used to
     each decide this for themselves, and the modal's version read the raw stored value — so a
@@ -218,6 +241,7 @@ def effective_channel_model(stored: Optional[str], fallback: str) -> str:
     even on a workspace running gpt-5.5, and the resolver then refused the `max` the modal had
     just presented as a choice. What the modal shows and what the turn runs must be one answer.
     """
+    stored = canonical_model(stored)
     return stored if stored in SUPPORTED_CHAT_MODELS else fallback
 
 
@@ -229,9 +253,9 @@ def effort_ladder(model: str) -> List[str]:
     `effective_channel_model`: two spellings of this test disagreed about anything that was
     neither 5.5 nor 5.6.
 
-    Astra and 6.1 Sol are tested FIRST because their ladder is the odd one out: they are the
+    Astra and the 6.1/6.2 Sols are tested FIRST because their ladder is the odd one out: they are the
     only models with no `none`, so falling through to either 5.x ladder would advertise a value
-    that 400s. Every other GPT-6 model (Luna) carries the 5.6 ladder.
+    that 400s. Every other GPT-6 model (Luna, 6.1 Terra) carries the 5.6 ladder.
     """
     name = model or ""
     if _no_none_ladder(name):
@@ -243,12 +267,12 @@ def clamp_effort(model: str, effort: Optional[str]) -> str:
     """Coerce a stored/legacy reasoning effort into one the model accepts.
 
     Guarantees bad stored settings can never reach the API:
-    - GPT-6 Astra and 6.1 Sol: neither `none` nor `minimal` exists (both 400) -> `low`, per
+    - Every GPT-6 Astra and the 6.1/6.2 Sols: neither `none` nor `minimal` exists (both 400) -> `low`, per
       OpenAI's own migration guidance ("if you use none or minimal, start with low"). Load-bearing:
       UTILITY_REASONING_EFFORT defaults to `none`, and every `none` already stored in
       user_preferences / channel_settings / threads.config_json will meet Astra. The same
       clamp covers a `configuration_update` override (6.1 Sol: -> none 400s, 2026-09-29).
-    - 5.6 family and every other GPT-6 model (Luna): `minimal` is unsupported (400)
+    - 5.6 family and every other GPT-6 model (Luna, 6.1 Terra): `minimal` is unsupported (400)
       -> `none`; full ladder incl. `max`.
     - gpt-5.5 / gpt-5-mini and anything else: `max` doesn't exist -> `xhigh`;
       `minimal` stays valid on gpt-5-mini and maps to `low` on gpt-5.5 (its modal
@@ -272,6 +296,20 @@ def clamp_effort(model: str, effort: Optional[str]) -> str:
     return effort if effort in valid else "medium"
 
 
+def translate_migrated_effort(model: str, effort: Optional[str]) -> Optional[str]:
+    """An explicit `none`/`minimal` (MIGRATED_EFFORTS) translated for `model`; anything else,
+    NULL included, unchanged.
+
+    ONE rule for the channel modal's render and its save: both carry the migration rule rather
+    than a fallback, so a channel at `none` moved to a no-`none` model lands on `low` instead of
+    rendering as inherit (and a stale submission never writes an effort the model rejects).
+    NULL stays NULL (inheritance is a choice), and other off-ladder rungs are left alone.
+    """
+    if effort in MIGRATED_EFFORTS:
+        return clamp_effort(model, effort)
+    return effort
+
+
 def supports_sampling(model: str, effort: str) -> bool:
     """Whether `temperature`/`top_p` may be sent at all.
 
@@ -279,7 +317,9 @@ def supports_sampling(model: str, effort: str) -> bool:
     tolerated but any other value 400s ("'temperature' is not supported with this model"),
     and `top_p` 400s at every value including 1.0. So neither key is sent on Astra;
     relying on a tolerated value is how the next release breaks us. GPT-6.1 Sol behaves
-    identically (verified live 2026-09-29), as do GPT-6.2 Astra and Sol (2026-11-17).
+    identically (verified live 2026-09-29), as do GPT-6.2 Astra and Sol (2026-11-17). GPT-6.3
+    Astra (2026-12-11) was probed with temperature=0.7 and top_p=0.9 (both 400; temperature=1.0
+    tolerated); omitting both keys there is our policy, not a per-value probe result.
 
     5.5, the 5.6 family, GPT-6 Luna (verified live 2026-09-23) and GPT-6.1 Terra (2026-10-28) accept them only at
     `effort == "none"`; every other effort is a reasoning turn where temperature is forced to 1.0.
@@ -389,7 +429,7 @@ class BotConfig:
         default_factory=lambda: os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_KEY") or "")
     
     # Model configuration
-    gpt_model: str = field(default_factory=lambda: os.getenv("GPT_MODEL", "gpt-6.2-astra"))
+    gpt_model: str = field(default_factory=lambda: os.getenv("GPT_MODEL", "gpt-6.3-astra"))
     utility_model: str = field(default_factory=lambda: os.getenv("UTILITY_MODEL", "gpt-6-luna"))
     image_model: str = field(
         default_factory=lambda: os.getenv("GPT_IMAGE_MODEL", "gpt-image-2.5-sunburst"))
@@ -530,7 +570,7 @@ class BotConfig:
     
     # Web search configuration
     enable_web_search: bool = field(default_factory=lambda: os.getenv("ENABLE_WEB_SEARCH", "true").lower() == "true")
-    web_search_model: str = field(default_factory=lambda: os.getenv("WEB_SEARCH_MODEL", ""))  # Empty = use default model
+    web_search_model: str = field(default_factory=lambda: os.getenv("WEB_SEARCH_MODEL", ""))  # Empty = the turn's selected model, falling back to GPT_MODEL
 
     # MCP (Model Context Protocol) configuration
     mcp_enabled_default: bool = field(default_factory=lambda: os.getenv("MCP_ENABLED_DEFAULT", "true").lower() == "true")
@@ -1321,7 +1361,24 @@ class BotConfig:
     # prompts with >272K input tokens bill at 2x input / 1.5x output for the request.
     LONG_CONTEXT_BILLING_THRESHOLD: int = 272_000
 
+    # Env setting name -> the RETIRED model id it named, kept only so `validate()` can report the
+    # substitution once at startup (`__post_init__` runs on every construction, and several code
+    # paths build a fresh BotConfig).
+    _retired_model_settings: Dict[str, str] = field(default_factory=dict, init=False, repr=False)
+
     def __post_init__(self):
+        # A retired chat model named in .env runs as its successor (`canonical_model`), the same
+        # rule the DB normalizer applies to stored picks: everything that builds a BotConfig sees
+        # the current model, not only the validated singleton. An unknown GPT_MODEL is left for
+        # `validate()` to refuse; unknown UTILITY_MODEL / WEB_SEARCH_MODEL ids keep their existing
+        # (unvalidated) behavior, and an empty WEB_SEARCH_MODEL keeps meaning "no override".
+        for setting, attr in (("GPT_MODEL", "gpt_model"), ("UTILITY_MODEL", "utility_model"),
+                              ("WEB_SEARCH_MODEL", "web_search_model")):
+            configured = getattr(self, attr)
+            successor = canonical_model(configured)
+            if successor != configured:
+                self._retired_model_settings[setting] = configured
+                setattr(self, attr, successor)
         # Service tier is the one setting that must NOT refuse to boot: an unusable value here
         # only means "we do not buy the fast pool", which is exactly the safe default anyway.
         # The match is on the EXACT literal — no trimming, no case folding. `FAST` is not a
@@ -1378,7 +1435,7 @@ class BotConfig:
         400k window with a 50k reserve.
 
         Args:
-            model: Model name (e.g., 'gpt-6.2-astra', 'gpt-5.6-sol', 'gpt-5.5')
+            model: Model name (e.g., 'gpt-6.3-astra', 'gpt-5.6-sol', 'gpt-5.5')
 
         Returns:
             Buffered token limit for safe operation
@@ -1403,6 +1460,14 @@ class BotConfig:
             raise ValueError("SLACK_APP_TOKEN is required")
         if not self.openai_api_key:
             raise ValueError("OPENAI_API_KEY is required (the legacy name OPENAI_KEY also works)")
+        # ONE warning per retired id `__post_init__` substituted, naming every setting that held it.
+        settings_by_retired: Dict[str, List[str]] = {}
+        for setting, retired in self._retired_model_settings.items():
+            settings_by_retired.setdefault(retired, []).append(setting)
+        for retired, settings in settings_by_retired.items():
+            logging.getLogger("bot.config").warning(
+                f"Retired model {retired!r} configured in {', '.join(settings)}; "
+                f"using {canonical_model(retired)!r}")
         if self.gpt_model not in SUPPORTED_CHAT_MODELS:
             raise ValueError(
                 f"GPT_MODEL {self.gpt_model!r} is not a supported model; "
@@ -1606,7 +1671,9 @@ class BotConfig:
         stored_model = _stored("model")
         model = effective_channel_model(
             None if stored_model is _UNSET_SETTING else stored_model, self.gpt_model)
-        if stored_model is not _UNSET_SETTING and model != stored_model:
+        # Against the CANONICAL stored id: a recognized retired model resolving to its successor
+        # is not an unusable setting, and must not spend the (channel, "model") warning slot.
+        if stored_model is not _UNSET_SETTING and model != canonical_model(stored_model):
             self._warn_unusable_channel_setting(channel_id, "model", stored_model, model)
         profile["model"] = model
         profile["verbosity"] = _resolve("verbosity", SUPPORTED_VERBOSITIES,
@@ -1685,7 +1752,10 @@ class BotConfig:
                 overrides = {k: v for k, v in overrides.items()
                              if k not in CHANNEL_CAPABILITY_KEYS}
             config.update(overrides)
-        config["reasoning_effort"] = clamp_effort(config.get("model", self.gpt_model),
+        # Safety net for a stored pick the DB normalizer has not renamed yet (or a stale write):
+        # a retired id runs as its successor, and the effort is clamped against THAT model.
+        config["model"] = canonical_model(config.get("model", self.gpt_model))
+        config["reasoning_effort"] = clamp_effort(config["model"],
                                                   config.get("reasoning_effort"))
         return config
 

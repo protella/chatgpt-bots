@@ -1,4 +1,4 @@
-"""Model lineup — gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna, the GPT-5.6 family (sol/terra/luna) and gpt-5.5 are
+"""Model lineup — gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna, the GPT-5.6 family (sol/terra/luna) and gpt-5.5 are
 the selectable chat models; gpt-6-luna doubles as the utility model. Covers the supported-model
 surface (picker, validation, token limits) and the startup migrations/normalizers for
 stale user/thread model selections (one-time everyone->sol swap + every-startup clamp).
@@ -45,7 +45,7 @@ def modal():
 
 def test_knowledge_cutoffs_only_supported_models():
     assert set(MODEL_KNOWLEDGE_CUTOFFS) == {
-        "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.6-sol",
+        "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.6-sol",
         "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "default"
     }
 
@@ -58,7 +58,7 @@ def test_model_picker_offers_supported_lineup(modal):
     model_block = next(b for b in blocks if b.get("block_id") == "model_block")
     options = [o["value"] for o in model_block["accessory"]["options"]]
     assert options == SUPPORTED_CHAT_MODELS
-    assert options == ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+    assert options == ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
                        "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"]
 
 
@@ -256,38 +256,40 @@ def test_migration_is_idempotent(temp_db):
 
 # --- gpt-6 survives the normalizer (codex C1) ---
 
-def test_the_normalizer_preserves_a_stored_astra_selection(temp_db):
+def test_the_normalizer_preserves_a_stored_astra_selection(temp_db, monkeypatch):
     """The allowlist used to be a hard-coded four-model literal, and `_migrate_gpt56` runs on
     EVERY migration pass. A user could select Astra, use it, restart the bot, and find
-    themselves silently back on Sol."""
+    themselves silently back on Sol. Default pinned to Luna so a reset can't pass as a keep."""
+    from config import config as bot_config
+    monkeypatch.setattr(bot_config, "gpt_model", "gpt-6-luna")
     temp_db._run_migrations()
-    _insert_user(temp_db, "U1", "gpt-6.2-astra", "high")
+    _insert_user(temp_db, "U1", "gpt-6.3-astra", "high")
     temp_db.conn.execute(
         "INSERT INTO threads (thread_id, channel_id, thread_ts, config_json) VALUES (?, ?, ?, ?)",
-        ("C1:9", "C1", "9", json.dumps({"model": "gpt-6.2-astra", "reasoning_effort": "xhigh"})),
+        ("C1:9", "C1", "9", json.dumps({"model": "gpt-6.3-astra", "reasoning_effort": "xhigh"})),
     )
     temp_db._run_migrations()
 
     row = temp_db.conn.execute(
         "SELECT model, reasoning_effort FROM user_preferences WHERE slack_user_id = 'U1'"
     ).fetchone()
-    assert (row["model"], row["reasoning_effort"]) == ("gpt-6.2-astra", "high")
+    assert (row["model"], row["reasoning_effort"]) == ("gpt-6.3-astra", "high")
 
     cfg = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C1:9'").fetchone()["config_json"])
-    assert cfg == {"model": "gpt-6.2-astra", "reasoning_effort": "xhigh"}
+    assert cfg == {"model": "gpt-6.3-astra", "reasoning_effort": "xhigh"}
 
 
 def test_the_normalizer_clamps_a_stored_none_effort_on_gpt6(temp_db):
     """`none` is a hard 400 on gpt-6 and it is the default UTILITY effort, so it is sitting in
     real rows today. OpenAI's own migration guidance is to start at `low`."""
     temp_db._run_migrations()
-    _insert_user(temp_db, "U1", "gpt-6.2-astra", "none")
-    _insert_user(temp_db, "U2", "gpt-6.2-astra", "minimal")
+    _insert_user(temp_db, "U1", "gpt-6.3-astra", "none")
+    _insert_user(temp_db, "U2", "gpt-6.3-astra", "minimal")
     _insert_user(temp_db, "U3", "gpt-5.6-sol", "none")     # still legal there — untouched
     temp_db.conn.execute(
         "INSERT INTO threads (thread_id, channel_id, thread_ts, config_json) VALUES (?, ?, ?, ?)",
-        ("C2:1", "C2", "1", json.dumps({"model": "gpt-6.2-astra", "reasoning_effort": "none"})),
+        ("C2:1", "C2", "1", json.dumps({"model": "gpt-6.3-astra", "reasoning_effort": "none"})),
     )
     temp_db._run_migrations()
 
@@ -300,7 +302,7 @@ def test_the_normalizer_clamps_a_stored_none_effort_on_gpt6(temp_db):
 
     cfg = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C2:1'").fetchone()["config_json"])
-    assert cfg == {"model": "gpt-6.2-astra", "reasoning_effort": "low"}
+    assert cfg == {"model": "gpt-6.3-astra", "reasoning_effort": "low"}
 
 
 def test_the_normalizer_leaves_a_luna_none_alone(temp_db):
@@ -309,7 +311,7 @@ def test_the_normalizer_leaves_a_luna_none_alone(temp_db):
     temp_db._run_migrations()
     _insert_user(temp_db, "U1", "gpt-6-luna", "none")
     _insert_user(temp_db, "U2", "gpt-6-luna", "minimal")
-    _insert_user(temp_db, "U3", "gpt-6.2-astra", "none")
+    _insert_user(temp_db, "U3", "gpt-6.3-astra", "none")
     temp_db.conn.execute(
         "INSERT INTO threads (thread_id, channel_id, thread_ts, config_json) VALUES (?, ?, ?, ?)",
         ("C3:1", "C3", "1", json.dumps({"model": "gpt-6-luna", "reasoning_effort": "none"})),
@@ -322,26 +324,29 @@ def test_the_normalizer_leaves_a_luna_none_alone(temp_db):
             "SELECT slack_user_id, model, reasoning_effort FROM user_preferences")
     }
     assert rows == {"U1": ("gpt-6-luna", "none"), "U2": ("gpt-6-luna", "none"),
-                    "U3": ("gpt-6.2-astra", "low")}
+                    "U3": ("gpt-6.3-astra", "low")}
 
     cfg = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C3:1'").fetchone()["config_json"])
     assert cfg == {"model": "gpt-6-luna", "reasoning_effort": "none"}
 
 
-def test_the_normalizer_renames_gpt6_sol_to_its_successor(temp_db):
+def test_the_normalizer_renames_gpt6_sol_to_its_successor(temp_db, monkeypatch):
     """Every retired id moves to its tier's successor (config.RETIRED_MODEL_SUCCESSORS) — user,
     thread, channel — instead of being reset to the workspace default. Both successors carry
-    Astra's ladder, so a stored `none`/`minimal` lands on `low` the same boot; NULL stays NULL
-    and a Luna `none` is untouched. Run twice: the normalizer runs on every startup and must
-    converge."""
+    Astra's ladder, so a stored `none`/`minimal` lands on `low` the same boot, `max` survives;
+    NULL stays NULL and a Luna `none` is untouched. Converges in ONE boot (asserted after the
+    first pass), and the second pass changes nothing. The workspace default is pinned to Luna so
+    an erroneous reset to the default cannot masquerade as a successful Astra rename."""
+    from config import config as bot_config
+    monkeypatch.setattr(bot_config, "gpt_model", "gpt-6-luna")
     retired = [("gpt-6-sol", "gpt-6.2-sol"), ("gpt-6.1-sol", "gpt-6.2-sol"),
-               ("gpt-6-astra", "gpt-6.2-astra")]
+               ("gpt-6-astra", "gpt-6.3-astra"), ("gpt-6.2-astra", "gpt-6.3-astra")]
     temp_db._run_migrations()
     expected_users, expected_threads, expected_channels = {}, {}, {}
     for n, (old, new) in enumerate(retired):
         for effort, landed in [("none", "low"), ("minimal", "low"), ("high", "high"),
-                               (None, None)]:
+                               ("max", "max"), (None, None)]:
             key = f"{n}{effort}"
             _insert_user(temp_db, f"U{key}", old, effort)
             if effort is None:   # the column defaults to 'medium'; NULL is a distinct state
@@ -373,31 +378,34 @@ def test_the_normalizer_renames_gpt6_sol_to_its_successor(temp_db):
         ("CLUNA", "gpt-6-luna", "none"))
     expected_channels["CLUNA"] = ("gpt-6-luna", "none")
 
+    def _assert_converged():
+        users = {
+            r["slack_user_id"]: (r["model"], r["reasoning_effort"])
+            for r in temp_db.conn.execute(
+                "SELECT slack_user_id, model, reasoning_effort FROM user_preferences")
+        }
+        assert users == expected_users
+        stored = {
+            r["thread_id"]: json.loads(r["config_json"])
+            for r in temp_db.conn.execute("SELECT thread_id, config_json FROM threads")
+        }
+        assert stored == expected_threads
+        channels = {
+            r["channel_id"]: (r["model"], r["reasoning_effort"])
+            for r in temp_db.conn.execute(
+                "SELECT channel_id, model, reasoning_effort FROM channel_settings")
+        }
+        assert channels == expected_channels
+
     temp_db._run_migrations()
+    _assert_converged()
     temp_db._run_migrations()
-
-    users = {
-        r["slack_user_id"]: (r["model"], r["reasoning_effort"])
-        for r in temp_db.conn.execute(
-            "SELECT slack_user_id, model, reasoning_effort FROM user_preferences")
-    }
-    assert users == expected_users
-    stored = {
-        r["thread_id"]: json.loads(r["config_json"])
-        for r in temp_db.conn.execute("SELECT thread_id, config_json FROM threads")
-    }
-    assert stored == expected_threads
-    channels = {
-        r["channel_id"]: (r["model"], r["reasoning_effort"])
-        for r in temp_db.conn.execute(
-            "SELECT channel_id, model, reasoning_effort FROM channel_settings")
-    }
-    assert channels == expected_channels
+    _assert_converged()
 
 
-@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.2-sol"])
+@pytest.mark.parametrize("model", ["gpt-6.3-astra", "gpt-6.2-sol"])
 def test_the_normalizer_clamps_a_gpt62_none_to_low(temp_db, model):
-    """GPT-6.2 Astra and Sol carry Astra's ladder (probed 2026-11-17): a stored `none` or
+    """GPT-6.3 Astra and GPT-6.2 Sol carry Astra's ladder (probed 2026-12-11 / 2026-11-17): a stored `none` or
     `minimal` on a user, thread or channel lands on `low` every boot; `high` is untouched."""
     temp_db._run_migrations()
     _insert_user(temp_db, "U1", model, "none")
@@ -432,7 +440,7 @@ def test_the_normalizer_clamps_a_gpt62_none_to_low(temp_db, model):
 
 # --- one-time GPT-6 Astra migration (everyone -> astra, effort preserved) ---
 # The swap still writes gpt-6-astra; the every-boot normalizer that follows it in the same
-# `_run_migrations` pass renames that to its successor, so each end state below is gpt-6.2-astra.
+# `_run_migrations` pass renames that to its successor, so each end state below is gpt-6.3-astra.
 
 def _drop_gpt6_sentinel(db):
     """Simulate a pre-Astra database. `init_schema` already ran the migrations on this
@@ -469,12 +477,12 @@ def test_gpt6_migration_moves_every_user_to_astra_keeping_their_effort(temp_db):
     }
     assert rows == {
         # a previously stored quality moves too — everyone lands on high
-        "U1": ("gpt-6.2-astra", "medium", "gpt-image-2.5-sunburst", "high"),
-        "U4": ("gpt-6.2-astra", "low", "gpt-image-2.5-sunburst", "high"),
-        "U2": ("gpt-6.2-astra", "xhigh", "gpt-image-2.5-sunburst", "high"),
-        "U3": ("gpt-6.2-astra", "low", "gpt-image-2.5-sunburst", "high"),
-        "U5": ("gpt-6.2-astra", "high", "gpt-image-2.5-sunburst", "high"),
-        "U6": ("gpt-6.2-astra", "high", "gpt-image-2.5-sunburst", "high"),
+        "U1": ("gpt-6.3-astra", "medium", "gpt-image-2.5-sunburst", "high"),
+        "U4": ("gpt-6.3-astra", "low", "gpt-image-2.5-sunburst", "high"),
+        "U2": ("gpt-6.3-astra", "xhigh", "gpt-image-2.5-sunburst", "high"),
+        "U3": ("gpt-6.3-astra", "low", "gpt-image-2.5-sunburst", "high"),
+        "U5": ("gpt-6.3-astra", "high", "gpt-image-2.5-sunburst", "high"),
+        "U6": ("gpt-6.3-astra", "high", "gpt-image-2.5-sunburst", "high"),
     }
 
 
@@ -574,7 +582,7 @@ def test_gpt6_migration_rewrites_thread_overrides_in_place(temp_db):
     cfg = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C3:1'").fetchone()["config_json"])
     assert cfg == {
-        "model": "gpt-6.2-astra",
+        "model": "gpt-6.3-astra",
         "reasoning_effort": "low",
         "image_model": "gpt-image-2.5-sunburst",
         "image_quality": "high",
@@ -635,7 +643,7 @@ def test_gpt6_migration_swaps_channel_overrides_and_leaves_null_models_alone(tem
             "SELECT channel_id, model, reasoning_effort, image_model FROM channel_settings")
     }
     assert rows == {
-        "C3": ("gpt-6.2-astra", "high", "gpt-image-2.5-sunburst"),
+        "C3": ("gpt-6.3-astra", "high", "gpt-image-2.5-sunburst"),
         "C4": (None, None, None),
     }
 
@@ -682,7 +690,7 @@ def test_gpt6_migration_survives_a_database_without_the_channel_image_column(tem
     row = temp_db.conn.execute(
         "SELECT model, image_model FROM user_preferences WHERE slack_user_id = 'U1'"
     ).fetchone()
-    assert (row["model"], row["image_model"]) == ("gpt-6.2-astra", "gpt-image-2.5-sunburst")
+    assert (row["model"], row["image_model"]) == ("gpt-6.3-astra", "gpt-image-2.5-sunburst")
 
 
 def test_gpt6_migration_does_not_run_a_second_time(temp_db):
@@ -693,7 +701,7 @@ def test_gpt6_migration_does_not_run_a_second_time(temp_db):
     temp_db._run_migrations()
     assert temp_db.conn.execute(
         "SELECT model FROM user_preferences WHERE slack_user_id = 'U1'"
-    ).fetchone()["model"] == "gpt-6.2-astra"
+    ).fetchone()["model"] == "gpt-6.3-astra"
 
     temp_db.conn.execute(
         "UPDATE user_preferences SET model = 'gpt-5.6-sol' WHERE slack_user_id = 'U1'")
@@ -775,10 +783,10 @@ def test_gpt6_migration_rolls_back_entirely_when_a_later_update_fails(temp_db):
     ).fetchone()
     # Quality moves for everyone, `low` included.
     assert (row["model"], row["reasoning_effort"], row["image_model"],
-            row["image_quality"]) == ("gpt-6.2-astra", "high", "gpt-image-2.5-sunburst", "high")
+            row["image_quality"]) == ("gpt-6.3-astra", "high", "gpt-image-2.5-sunburst", "high")
     cfg = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C9:1'").fetchone()["config_json"])
-    assert cfg == {"model": "gpt-6.2-astra", "reasoning_effort": "high"}
+    assert cfg == {"model": "gpt-6.3-astra", "reasoning_effort": "high"}
 
 
 # --- the Astra swap runs BEFORE the 5.6 normalizers (codex: ordering) ---
@@ -802,15 +810,15 @@ def test_gpt55_max_survives_the_swap_as_astra_max(temp_db):
     row = temp_db.conn.execute(
         "SELECT model, reasoning_effort FROM user_preferences WHERE slack_user_id = 'U1'"
     ).fetchone()
-    assert (row["model"], row["reasoning_effort"]) == ("gpt-6.2-astra", "max")
+    assert (row["model"], row["reasoning_effort"]) == ("gpt-6.3-astra", "max")
 
     cfg = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C8:1'").fetchone()["config_json"])
-    assert cfg == {"model": "gpt-6.2-astra", "reasoning_effort": "max"}
+    assert cfg == {"model": "gpt-6.3-astra", "reasoning_effort": "max"}
 
     chan = temp_db.conn.execute(
         "SELECT model, reasoning_effort FROM channel_settings WHERE channel_id = 'C8'").fetchone()
-    assert (chan["model"], chan["reasoning_effort"]) == ("gpt-6.2-astra", "max")
+    assert (chan["model"], chan["reasoning_effort"]) == ("gpt-6.3-astra", "max")
 
 
 def test_database_predating_both_sentinels_lands_on_astra_with_efforts_kept(temp_db):
@@ -830,9 +838,9 @@ def test_database_predating_both_sentinels_lands_on_astra_with_efforts_kept(temp
             "SELECT slack_user_id, model, reasoning_effort FROM user_preferences")
     }
     assert rows == {
-        "U1": ("gpt-6.2-astra", "high"),
-        "U2": ("gpt-6.2-astra", "xhigh"),
-        "U3": ("gpt-6.2-astra", "low"),   # `none` is off Astra's ladder
+        "U1": ("gpt-6.3-astra", "high"),
+        "U2": ("gpt-6.3-astra", "xhigh"),
+        "U3": ("gpt-6.3-astra", "low"),   # `none` is off Astra's ladder
     }
 
     columns = _columns(temp_db, "user_preferences")

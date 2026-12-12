@@ -2108,15 +2108,17 @@ class DatabaseManager(LoggerMixin):
            model (user prefs or per-thread overrides) coerces to
            `config.gpt_model`, and stored reasoning efforts a model rejects are
            clamped (`minimal` is a 400 on 5.6 and gpt-6-luna -> none; `max`
-           doesn't exist on 5.5 -> xhigh; gpt-6.2-astra and gpt-6.2-sol reject both
-           `none` and `minimal` -> low). That clamp is keyed on those names
-           alone: Luna accepts `none`, and a family-wide match would rewrite it on
-           every boot. BEFORE the dropped-model reset, the successor rename
+           doesn't exist on 5.5 -> xhigh; the selectable models with no `none` on
+           their ladder — gpt-6.3-astra and gpt-6.2-sol today — reject both
+           `none` and `minimal` -> low). That clamp is keyed on exactly those models,
+           derived from the live lineup through `config.effort_ladder`: Luna accepts
+           `none`, and a family-wide match would rewrite it on every boot.
+           BEFORE the dropped-model reset, the successor rename
            (config.RETIRED_MODEL_SUCCESSORS) runs on user prefs, thread overrides AND
-           channel_settings (where no reset exists: `effective_channel_model` would
-           otherwise silently fall a Sol channel back to the workspace default),
-           so a renamed row keeps its model and its `none`/`minimal` is clamped to
-           `low` the same boot. channel_settings also takes the gpt-6.2-*
+           channel_settings (where no reset exists). It canonicalizes durable
+           storage — runtime already resolves a retired id to its successor — so a
+           renamed row keeps its tier and its `none`/`minimal` is clamped to `low`
+           against the new name the same boot. channel_settings also takes the no-`none`
            none/minimal -> low clamp every boot.
            Guarantees the API layer never receives a dropped model name or an
            unsupported effort. The allowlist is read from config at RUN TIME,
@@ -2167,18 +2169,25 @@ class DatabaseManager(LoggerMixin):
             # after it was written the next time the bot restarts. The values are our own
             # constants, but the IN clause still uses bound placeholders rather than
             # interpolation so no model id can ever be read as SQL.
-            from config import SUPPORTED_CHAT_MODELS
+            from config import SUPPORTED_CHAT_MODELS, effort_ladder
             from config import config as bot_config
 
             supported_models = list(SUPPORTED_CHAT_MODELS)
             model_placeholders = ", ".join("?" for _ in supported_models)
+            # The selectable models whose ladder has no `none` (gpt-6.3-astra, gpt-6.2-sol): the
+            # none/minimal -> low clamps below key on this live list, so a new release joins
+            # them without another literal. Retired ids are not in it; they are renamed first.
+            no_none_models = [m for m in supported_models if "none" not in effort_ladder(m)]
+            no_none_placeholders = ", ".join("?" for _ in no_none_models)
+            no_none_names = "/".join(no_none_models)
             # config.validate() refuses to boot when gpt_model is not in SUPPORTED_CHAT_MODELS,
             # so the reset target is guaranteed to be a member of the allowlist above.
             fallback_model = bot_config.gpt_model
             # Successor rename, BEFORE the dropped-model reset below: a retired model has left
             # the allowlist, and without this the reset would move its users to the workspace
             # default instead of to the same tier's successor (gpt-6-sol / gpt-6.1-sol ->
-            # gpt-6.2-sol, gpt-6-astra -> gpt-6.2-astra; config.RETIRED_MODEL_SUCCESSORS).
+            # gpt-6.2-sol, gpt-6-astra / gpt-6.2-astra -> gpt-6.3-astra;
+            # config.RETIRED_MODEL_SUCCESSORS).
             # Idempotent — once renamed, nothing matches. Efforts are left to the clamps below,
             # which run later in this same step against the new name.
             from config import RETIRED_MODEL_SUCCESSORS
@@ -2239,16 +2248,19 @@ class DatabaseManager(LoggerMixin):
                 self.log_info(
                     f"DB: Clamped reasoning max->xhigh for {cursor.rowcount} user(s) on gpt-5.5"
                 )
-            cursor = self.conn.execute("""
+            cursor = self.conn.execute(
+                f"""
                 UPDATE user_preferences
                 SET reasoning_effort = 'low'
-                WHERE model IN ('gpt-6.2-astra', 'gpt-6.2-sol')
+                WHERE model IN ({no_none_placeholders})
                   AND reasoning_effort IN ('none', 'minimal')
-            """)
+                """,
+                no_none_models,
+            )
             if cursor.rowcount:
                 self.log_info(
                     f"DB: Clamped reasoning none/minimal->low for {cursor.rowcount} "
-                    f"user(s) on gpt-6.2-astra/gpt-6.2-sol"
+                    f"user(s) on {no_none_names}"
                 )
             cursor = self.conn.execute(
                 f"""
@@ -2288,30 +2300,36 @@ class DatabaseManager(LoggerMixin):
                 self.log_info(
                     f"DB: Clamped {cursor.rowcount} thread override(s) max->xhigh on gpt-5.5"
                 )
-            cursor = self.conn.execute("""
+            cursor = self.conn.execute(
+                f"""
                 UPDATE threads
                 SET config_json = json_set(config_json, '$.reasoning_effort', 'low')
                 WHERE config_json IS NOT NULL
-                  AND json_extract(config_json, '$.model') IN ('gpt-6.2-astra', 'gpt-6.2-sol')
+                  AND json_extract(config_json, '$.model') IN ({no_none_placeholders})
                   AND json_extract(config_json, '$.reasoning_effort') IN ('none', 'minimal')
-            """)
+                """,
+                no_none_models,
+            )
             if cursor.rowcount:
                 self.log_info(
                     f"DB: Clamped {cursor.rowcount} thread override(s) none/minimal->low "
-                    f"on gpt-6.2-astra/gpt-6.2-sol"
+                    f"on {no_none_names}"
                 )
-            # Channel clamp for both 6.2 models. Without it the channel modal renders an
-            # unavailable `none` as inherit and a plain Save silently resets the channel's effort.
-            cursor = self.conn.execute("""
+            # Channel clamp for the no-`none` models: aligns the persisted value with what the
+            # runtime resolver and the channel modal's render already translate it to (`low`).
+            cursor = self.conn.execute(
+                f"""
                 UPDATE channel_settings
                 SET reasoning_effort = 'low'
-                WHERE model IN ('gpt-6.2-astra', 'gpt-6.2-sol')
+                WHERE model IN ({no_none_placeholders})
                   AND reasoning_effort IN ('none', 'minimal')
-            """)
+                """,
+                no_none_models,
+            )
             if cursor.rowcount:
                 self.log_info(
                     f"DB: Clamped {cursor.rowcount} channel setting(s) none/minimal->low "
-                    f"on gpt-6.2-astra/gpt-6.2-sol"
+                    f"on {no_none_names}"
                 )
             self.conn.commit()
 

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from slack_sdk.errors import SlackApiError
 
-from config import clamp_effort, config
+from config import canonical_model, clamp_effort, config, translate_migrated_effort
 from message_processor.outbound_receipts import channel_post_admission
 from slack_client._host import _Host
 # Every callback below is ingress-tracked: they do substantial DB work, and shutdown's claim to
@@ -228,7 +228,7 @@ class SlackSettingsHandlersMixin(_Host):
             return None if val == 'inherit' else val
 
         cs = dict(row or {})
-        cs['model'] = _sel('channel_model_block', 'channel_model')
+        cs['model'] = canonical_model(_sel('channel_model_block', 'channel_model'))
         cs['reasoning_effort'] = _sel('channel_effort_block', 'channel_reasoning_effort')
         cs['verbosity'] = _sel('channel_verbosity_block', 'channel_verbosity')
 
@@ -558,8 +558,13 @@ class SlackSettingsHandlersMixin(_Host):
                 val = opt.get('value', 'inherit')
                 return None if val == 'inherit' else val
 
-            channel_model = _sel('channel_model_block', 'channel_model')
+            # A stale modal can still carry a retired id; it saves as its successor.
+            channel_model = canonical_model(_sel('channel_model_block', 'channel_model'))
             channel_effort = _sel('channel_effort_block', 'channel_reasoning_effort')
+            # ...and an explicit `none`/`minimal` alongside it is translated for that model, by the
+            # same rule the modal renders with. NULL (inherit) stays NULL.
+            if channel_model is not None:
+                channel_effort = translate_migrated_effort(channel_model, channel_effort)
             channel_verbosity = _sel('channel_verbosity_block', 'channel_verbosity')
 
             # The three capability controls (respec §6.3). An ABSENT block and a block sitting on

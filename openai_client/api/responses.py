@@ -968,7 +968,8 @@ def _note_container(artifacts_sink, item, response_finished: bool = True):
 def _log_service_tier_echo(self, request_params: Dict[str, Any], response: Any) -> None:
     """W2: what the API actually SERVED when we paid for the fast tier.
 
-    An honored fast request echoes `service_tier: "priority"`; a silent downgrade to the
+    An honored fast request echoes `service_tier: "fast"` (GPT-6.3 Astra, probed 2026-12-11)
+    or `"priority"` (earlier models); a silent downgrade to the
     standard pool echoes `"default"` — same 2x bill, none of the speed, and nothing else in the
     stack would ever notice. Only logged when fast was actually requested, so a standard
     deployment stays silent.
@@ -981,7 +982,7 @@ def _log_service_tier_echo(self, request_params: Dict[str, Any], response: Any) 
     if request_params.get("service_tier") != "fast":
         return
     echoed = getattr(response, "service_tier", None)
-    verdict = ("honored" if echoed == "priority"
+    verdict = ("honored" if echoed in ("fast", "priority")
                else "downgraded" if echoed == "default" else "unknown")
     self.log_info(f"[service_tier] requested=fast echoed={echoed!r} ({verdict})")
 

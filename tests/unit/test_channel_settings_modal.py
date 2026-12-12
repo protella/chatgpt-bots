@@ -402,6 +402,48 @@ async def test_an_old_modal_submission_preserves_the_new_fields(capability_db):
     assert (row["model"], row["verbosity"]) == ("gpt-5.5", "high")
 
 
+def test_a_retired_channel_model_renders_as_its_successor(monkeypatch):
+    """A channel row still naming gpt-6.2-astra shows (and so re-saves) gpt-6.3-astra, not
+    inherit; a NULL model stays inherit. The workspace default is pinned to Luna so the successor
+    cannot pass as the default fallback."""
+    monkeypatch.setattr(config, "gpt_model", "gpt-6-luna")
+    view = _capability_modal().build_channel_settings_modal(
+        "C1", {"model": "gpt-6.2-astra"}, "tag_only")
+    block = next(b for b in view["blocks"] if b.get("block_id") == "channel_model_block")
+    assert block["element"]["initial_option"]["value"] == "gpt-6.3-astra"
+    view = _capability_modal().build_channel_settings_modal("C1", {"model": None}, "tag_only")
+    block = next(b for b in view["blocks"] if b.get("block_id") == "channel_model_block")
+    assert block["element"]["initial_option"]["value"] == "inherit"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("effort, saved", [("max", "max"), ("none", "low"), ("minimal", "low"),
+                                           ("inherit", None)])
+async def test_a_stale_channel_submission_saves_the_successor(capability_db, monkeypatch,
+                                                              effort, saved):
+    """A channel modal rendered before gpt-6.2-astra retired submits that id after the deploy;
+    it lands as gpt-6.3-astra, and an explicit `none`/`minimal` with it is translated for that
+    model (inherit stays NULL). Default pinned to Luna, as above. Channels have no fast tier."""
+    monkeypatch.setattr(config, "gpt_model", "gpt-6-luna")
+    host = _settings_host(capability_db)
+    state = {
+        "channel_model_block": {"channel_model": {"selected_option": {"value": "gpt-6.2-astra"}}},
+        "channel_effort_block": {"channel_reasoning_effort": {"selected_option": {"value": effort}}},
+        "channel_verbosity_block": {"channel_verbosity": {"selected_option": {"value": "inherit"}}},
+        "participation_block": {"participation_level": {"selected_option": {"value": "on"}}},
+        "reply_in_channel_block": {"reply_in_channel": {"selected_option": {"value": "inherit"}}},
+    }
+    await host.app.views["channel_settings_modal"](
+        ack=AsyncMock(),
+        body={"user": {"id": "U1"}},
+        view={"id": "V1", "private_metadata": json.dumps({"channel_id": "C1"}),
+              "state": {"values": state}},
+        client=AsyncMock(),
+    )
+    row = await capability_db.get_channel_settings_async("C1")
+    assert (row["model"], row["reasoning_effort"]) == ("gpt-6.3-astra", saved)
+
+
 # The personal/DM view is pinned byte-for-byte (RULING-8), over a matrix that reaches both
 # personal-modal branches the settings can steer: the welcome variant, and the reasoning=none
 # variant that reveals the temperature / top-p inputs. `private_metadata` is dropped because it
@@ -442,7 +484,10 @@ async def test_an_old_modal_submission_preserves_the_new_fields(capability_db):
 # RE-PINNED 2026-11-17 (gpt-6.2-astra + gpt-6.2-sol replace gpt-6-astra + gpt-6.1-sol). The delta
 # is the two top picker rows only: substituting the old gpt-6-astra / gpt-6.1-sol ids and labels
 # back in place of the 6.2 rows reproduces f3f52a6f…b042c5.
-_PERSONAL_MODAL_GOLDEN = "23517242ea9066f08d7c7ba2ff74ac21f7e7b2690eaa2e1a361010ec8d560580"
+# RE-PINNED 2026-12-11 (gpt-6.3-astra replaces gpt-6.2-astra). The delta is the first picker row's
+# value and label only: substituting the old gpt-6.2-astra id and label back reproduces
+# 23517242…8d560580.
+_PERSONAL_MODAL_GOLDEN = "84998e1e2e8383accefdb07bf0452eb976b5f37a3709429b8b10c0ebc22632b9"
 
 
 @pytest.mark.asyncio
@@ -453,6 +498,8 @@ async def test_the_personal_modal_is_byte_identical(monkeypatch):
     monkeypatch.setattr(live_config, "settings_slash_command", "/settings-golden")
     monkeypatch.setattr(live_config, "default_verbosity", "medium")
     monkeypatch.setattr(live_config, "image_model", "gpt-image-2")
+    monkeypatch.setattr(live_config, "openai_service_tier", "standard")
+    monkeypatch.setattr(live_config, "enable_user_memory", True)
     modal = SettingsModal(db=AsyncMock())
 
     views = []
@@ -586,14 +633,14 @@ def test_a_gpt6_channel_is_offered_no_none_effort():
     channel pinned to Astra must not be shown a value that is a hard 400 there."""
     from config import GPT6_EFFORTS
     view = _capability_modal().build_channel_settings_modal(
-        "C1", {"model": "gpt-6.2-astra"}, "tag_only")
+        "C1", {"model": "gpt-6.3-astra"}, "tag_only")
     block = next(b for b in view["blocks"] if b.get("block_id") == "channel_effort_block")
     values = [o["value"] for o in block["element"]["options"]]
     assert values == ["inherit", *GPT6_EFFORTS]
     assert "none" not in values
 
 
-@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.2-sol"])
+@pytest.mark.parametrize("model", ["gpt-6.3-astra", "gpt-6.2-sol"])
 @pytest.mark.parametrize("stored", ["none", "minimal"])
 def test_a_none_channel_moved_to_a_no_none_model_renders_low(model, stored):
     """A Luna channel at `none` switched to a no-`none` model re-renders with `low` selected,

@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.5.3] - 2026-12-12
+
+### ✨ Added
+
+- **GPT-6.3 Astra** is the new default model and tops the settings picker (effort low to max).
+
+### 🔧 Changed
+
+- **GPT-6.2 Astra is retired.** Saved user, thread and channel picks move to GPT-6.3 Astra
+  automatically, and a retired model id in `.env` (`GPT_MODEL`, `UTILITY_MODEL`,
+  `WEB_SEARCH_MODEL`) now maps to its successor with a warning instead of stopping the bot.
+- **Dependencies:** openai 3.67.0.
+
 ## [3.5.2] - 2026-12-07
 
 ### 🔧 Changed

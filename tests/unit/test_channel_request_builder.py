@@ -621,6 +621,7 @@ class TestServiceTierEcho:
 
     @pytest.mark.parametrize("path", PATHS)
     @pytest.mark.parametrize("served,verdict", [("priority", "honored"),
+                                                ("fast", "honored"),
                                                 ("default", "downgraded")])
     async def test_the_served_tier_is_logged_on_every_path(self, path, served, verdict, caplog):
         with caplog.at_level("INFO", logger="tests.capturing_client"):

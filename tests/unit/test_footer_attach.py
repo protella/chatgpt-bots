@@ -158,6 +158,12 @@ def test_pure_chrome_messages_still_skipped():
     assert _is_ui_helper_message({"text": "", "blocks": [_chrome_block()]}) is True
 
 
+def test_a_retired_model_footer_is_still_chrome():
+    # A footer posted while gpt-6.2-astra was current keeps its bare-id fallback text after the
+    # model leaves the lineup; the history rebuild must still skip it.
+    assert _is_ui_helper_message({"text": "gpt-6.2-astra", "blocks": [_chrome_block()]}) is True
+
+
 def test_content_with_attached_chrome_is_kept():
     msg = {"text": "The Q3 menu data shows a 12% rise in birria mentions.",
            "blocks": [_chrome_block()]}

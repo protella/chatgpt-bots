@@ -183,7 +183,7 @@ def _build_request_params(
     max_output_tokens = max_output_tokens or config.default_max_tokens
     top_p = top_p if top_p is not None else config.default_top_p
     # Clamp guards against stored/legacy efforts the model rejects (`minimal` on 5.6 and
-    # GPT-6 Luna, `max` on 5.5, both `none` and `minimal` on Astra, 6.1 Sol and 6.2 Astra/Sol).
+    # GPT-6 Luna, `max` on 5.5, both `none` and `minimal` on every Astra and the 6.1/6.2 Sols).
     gpt6 = model.startswith("gpt-6")
     effort = clamp_effort(model, reasoning_effort or config.default_reasoning_effort)
     config_update: Optional[Dict[str, Any]] = None
@@ -245,11 +245,12 @@ def _build_request_params(
         params["reasoning"]["summary"] = reasoning_summary
     params["text"] = {"verbosity": verbosity or config.default_verbosity}
 
-    # gpt-5.5, the 5.6 family and GPT-6 Luna allow temperature/top_p when reasoning=none
-    # (5.6 verified live 2026-07-09, Luna 2026-09-23: effort=none + temperature/top_p -> 200).
-    # Astra, 6.1 Sol and 6.2 Astra/Sol allow neither at any effort (verified live 2026-09-08 /
-    # 2026-09-29 / 2026-11-17), so
-    # they take no branch here.
+    # gpt-5.5, the 5.6 family, GPT-6 Luna and GPT-6.1 Terra allow temperature/top_p when
+    # reasoning=none (5.6 verified live 2026-07-09, Luna 2026-09-23, Terra 2026-10-28:
+    # effort=none + temperature/top_p -> 200). Astra, 6.1 Sol, 6.2 Astra/Sol and 6.3 Astra reject
+    # them at any effort (verified live 2026-09-08 / 2026-09-29 / 2026-11-17 / 2026-12-11; the API
+    # tolerates temperature=1.0 there), and our policy is to send neither, so they take no
+    # branch here.
     # On a GPT-6 override the API judges sampling against the EFFECTIVE (post-update) effort
     # (live-probed 2026-09-23: base `none` + temperature + update->`high` = 400), so that is the
     # effort tested; everywhere else the override has already replaced `effort`.
@@ -268,8 +269,8 @@ def _build_request_params(
     if channel or legacy_cache_params or gpt6:
         # Three families, three cache shapes. gpt-5.5 keeps the explicit 24h retention param;
         # the 5.6 family caches implicitly (retention is deprecated there) and takes explicit
-        # breakpoints instead; GPT-6 also caches implicitly but accepts ONLY `{"ttl": "30m"}`
-        # in prompt_cache_options — "24h" is a 400 there, and prompt_cache_retention returns
+        # breakpoints instead; GPT-6 also caches implicitly and takes its ttl through
+        # prompt_cache_options — "24h" is a 400 there, and prompt_cache_retention returns
         # 200 as a deprecated no-op, which is exactly why it must not be sent. The per-thread
         # key routes repeat calls to the same cache shard on all three.
         if model.startswith("gpt-5.5"):
@@ -278,8 +279,9 @@ def _build_request_params(
                                  or gpt6):
             params["prompt_cache_key"] = prompt_cache_key
         if gpt6:
-            # "30m" is both the only accepted value and the default; sending it is
-            # belt-and-braces against the default moving.
+            # "30m" is our configured policy and the API default; sending it is belt-and-braces
+            # against the default moving. Through 6.2 it was also the only accepted ttl; the
+            # 2026-12-11 probe found gpt-6.3-astra also accepts "12h", which we do not enable.
             params["prompt_cache_options"] = prompt_cache_options or {"ttl": "30m"}
         elif prompt_cache_options:
             if model.startswith("gpt-5.6"):

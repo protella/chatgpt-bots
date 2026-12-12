@@ -816,9 +816,9 @@ class TestGpt6Astra:
 
     def test_astra_is_the_first_supported_model(self):
         from config import SUPPORTED_CHAT_MODELS
-        assert SUPPORTED_CHAT_MODELS[0] == "gpt-6.2-astra"
+        assert SUPPORTED_CHAT_MODELS[0] == "gpt-6.3-astra"
 
-    @pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.2-sol"])
+    @pytest.mark.parametrize("model", ["gpt-6.3-astra", "gpt-6.2-sol"])
     def test_the_ladder_has_no_none(self, model):
         from config import effort_ladder
         ladder = effort_ladder(model)
@@ -839,16 +839,16 @@ class TestGpt6Astra:
     ])
     def test_clamp_effort_on_astra(self, stored, expected):
         from config import clamp_effort
-        assert clamp_effort("gpt-6.2-astra", stored) == expected
+        assert clamp_effort("gpt-6.3-astra", stored) == expected
         assert clamp_effort("gpt-6.2-sol", stored) == expected   # probed 2026-11-17: same ladder
 
     @pytest.mark.parametrize("model, effort, expected", [
         # GPT-6 rejects temperature and top_p at every effort — `temperature=1.0` is tolerated,
         # but the API's own error text calls the parameter unsupported, and relying on a
         # tolerated value is how the next release breaks us.
-        ("gpt-6.2-astra", "none", False),
-        ("gpt-6.2-astra", "low", False),
-        ("gpt-6.2-astra", "max", False),
+        ("gpt-6.3-astra", "none", False),
+        ("gpt-6.3-astra", "low", False),
+        ("gpt-6.3-astra", "max", False),
         ("gpt-6.2-sol", "none", False),
         ("gpt-6.2-sol", "low", False),
         # Luna, 5.5 and 5.6 accept both, but only on a non-reasoning turn.
@@ -876,27 +876,125 @@ class TestGpt6Astra:
 
     def test_the_knowledge_cutoff_is_registered(self):
         from config import MODEL_KNOWLEDGE_CUTOFFS
-        assert MODEL_KNOWLEDGE_CUTOFFS["gpt-6.2-astra"] == "May 18, 2026"
+        assert MODEL_KNOWLEDGE_CUTOFFS["gpt-6.3-astra"] == "May 18, 2026"
+        assert "gpt-6.2-astra" not in MODEL_KNOWLEDGE_CUTOFFS
         assert MODEL_KNOWLEDGE_CUTOFFS["gpt-6.2-sol"] == "June 1, 2026"
         assert MODEL_KNOWLEDGE_CUTOFFS["gpt-6.1-terra"] == "June 1, 2026"
 
     def test_get_model_token_limit_takes_the_1_05m_branch(self, mock_env):
         config = BotConfig()
-        assert config.get_model_token_limit("gpt-6.2-astra") == int(
+        assert config.get_model_token_limit("gpt-6.3-astra") == int(
             config.gpt54_max_tokens * config.gpt54_token_buffer_percentage)
         # …which is NOT the conservative 400k window an unknown model would get.
-        assert config.get_model_token_limit("gpt-6.2-astra") != config.get_model_token_limit(
+        assert config.get_model_token_limit("gpt-6.3-astra") != config.get_model_token_limit(
             "unknown-model")
 
+
+
+class TestRetiredModelIds:
+    """A retired id in .env runs as its successor from construction on (every BotConfig, not only
+    the validated singleton), with ONE startup warning from `validate()`. conftest pins
+    GPT_MODEL=gpt-5.6-sol, so each case overrides it explicitly."""
+
+    @staticmethod
+    def _retired_warnings(caplog):
+        return [r.getMessage() for r in caplog.records if "Retired model" in r.getMessage()]
+
+    @pytest.mark.parametrize("retired", ["gpt-6.2-astra", "gpt-6-astra"])
+    def test_a_retired_gpt_model_maps_before_validate_and_warns_once(
+            self, mock_env, monkeypatch, caplog, retired):
+        monkeypatch.setenv("GPT_MODEL", retired)
+        with caplog.at_level("WARNING", logger="bot.config"):
+            config = BotConfig()
+            assert config.gpt_model == "gpt-6.3-astra"
+            assert self._retired_warnings(caplog) == []   # construction stays quiet
+            assert config.validate() is True
+        warnings = self._retired_warnings(caplog)
+        assert len(warnings) == 1
+        assert retired in warnings[0] and "gpt-6.3-astra" in warnings[0]
+
+    def test_a_canonical_gpt_model_is_untouched_and_silent(self, mock_env, monkeypatch, caplog):
+        monkeypatch.setenv("GPT_MODEL", "gpt-6.3-astra")
+        with caplog.at_level("WARNING", logger="bot.config"):
+            config = BotConfig()
+            config.validate()
+        assert config.gpt_model == "gpt-6.3-astra"
+        assert self._retired_warnings(caplog) == []
+
+    def test_an_unknown_gpt_model_still_refuses_to_boot(self, mock_env, monkeypatch):
+        monkeypatch.setenv("GPT_MODEL", "gpt-4o")
+        config = BotConfig()
+        assert config.gpt_model == "gpt-4o"
+        with pytest.raises(ValueError, match="GPT_MODEL"):
+            config.validate()
+
+    def test_web_search_model_maps_and_empty_stays_empty(self, mock_env, monkeypatch, caplog):
+        monkeypatch.setenv("WEB_SEARCH_MODEL", "gpt-6.2-astra")
+        with caplog.at_level("WARNING", logger="bot.config"):
+            config = BotConfig()
+            assert config.web_search_model == "gpt-6.3-astra"
+            config.validate()
+        warnings = self._retired_warnings(caplog)
+        assert len(warnings) == 1 and "WEB_SEARCH_MODEL" in warnings[0]
+        monkeypatch.setenv("WEB_SEARCH_MODEL", "")
+        assert BotConfig().web_search_model == ""
+
+    def test_utility_model_maps_and_luna_is_untouched(self, mock_env, monkeypatch, caplog):
+        monkeypatch.setenv("UTILITY_MODEL", "gpt-6-astra")
+        with caplog.at_level("WARNING", logger="bot.config"):
+            config = BotConfig()
+            assert config.utility_model == "gpt-6.3-astra"
+            config.validate()
+        warnings = self._retired_warnings(caplog)
+        assert len(warnings) == 1 and "UTILITY_MODEL" in warnings[0]
+        monkeypatch.setenv("UTILITY_MODEL", "gpt-6-luna")
+        assert BotConfig().utility_model == "gpt-6-luna"
+
+    def test_two_settings_sharing_one_retired_id_warn_once_naming_both(
+            self, mock_env, monkeypatch, caplog):
+        monkeypatch.setenv("GPT_MODEL", "gpt-6.2-astra")
+        monkeypatch.setenv("UTILITY_MODEL", "gpt-6.2-astra")
+        monkeypatch.setenv("WEB_SEARCH_MODEL", "")
+        with caplog.at_level("WARNING", logger="bot.config"):
+            config = BotConfig()
+            assert (config.gpt_model, config.utility_model) == ("gpt-6.3-astra", "gpt-6.3-astra")
+            config.validate()
+        warnings = self._retired_warnings(caplog)
+        assert len(warnings) == 1
+        assert "GPT_MODEL" in warnings[0] and "UTILITY_MODEL" in warnings[0]
+        assert "gpt-6.2-astra" in warnings[0] and "gpt-6.3-astra" in warnings[0]
+
+    def test_different_retired_ids_warn_separately(self, mock_env, monkeypatch, caplog):
+        monkeypatch.setenv("GPT_MODEL", "gpt-6.2-astra")
+        monkeypatch.setenv("UTILITY_MODEL", "gpt-6-luna")
+        monkeypatch.setenv("WEB_SEARCH_MODEL", "gpt-6.1-sol")
+        with caplog.at_level("WARNING", logger="bot.config"):
+            config = BotConfig()
+            assert (config.gpt_model, config.web_search_model) == ("gpt-6.3-astra", "gpt-6.2-sol")
+            config.validate()
+        warnings = sorted(self._retired_warnings(caplog))
+        assert len(warnings) == 2
+        gpt = next(w for w in warnings if "GPT_MODEL" in w)
+        search = next(w for w in warnings if "WEB_SEARCH_MODEL" in w)
+        assert "gpt-6.2-astra" in gpt and "gpt-6.3-astra" in gpt
+        assert "gpt-6.1-sol" in search and "gpt-6.2-sol" in search
+
+    def test_every_successor_is_supported_and_never_itself_retired(self):
+        from config import RETIRED_MODEL_SUCCESSORS, SUPPORTED_CHAT_MODELS
+        assert set(RETIRED_MODEL_SUCCESSORS) == {
+            "gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6.2-astra"}
+        for successor in RETIRED_MODEL_SUCCESSORS.values():
+            assert successor in SUPPORTED_CHAT_MODELS
+            assert successor not in RETIRED_MODEL_SUCCESSORS
 
 
 class TestFastTierPreference:
     """`service_tier` is a PERSONAL setting that rides the config hierarchy like any other."""
 
-    def test_both_eligible_models_are_in_the_set(self):
+    def test_fast_tier_eligible_models(self):
         from config import FAST_SERVICE_TIER_MODELS
         assert FAST_SERVICE_TIER_MODELS == frozenset(
-            {"gpt-5.6-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.2-sol"})
+            {"gpt-5.6-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.2-sol"})
         assert "gpt-5.6-luna" not in FAST_SERVICE_TIER_MODELS
         assert "gpt-5.5" not in FAST_SERVICE_TIER_MODELS
 
@@ -926,10 +1024,10 @@ class TestChannelEffortAcrossFamilies:
     """
 
     @pytest.mark.parametrize("model, stored, expected", [
-        ("gpt-6.2-astra", "none", "low"),      # no `none` on this ladder -> migration guidance
-        ("gpt-6.2-astra", "minimal", "low"),   # legacy token, same landing
-        ("gpt-6.2-astra", "high", "high"),     # on the ladder: untouched
-        ("gpt-6.2-astra", "max", "max"),       # Astra has `max`, unlike 5.5
+        ("gpt-6.3-astra", "none", "low"),      # no `none` on this ladder -> migration guidance
+        ("gpt-6.3-astra", "minimal", "low"),   # legacy token, same landing
+        ("gpt-6.3-astra", "high", "high"),     # on the ladder: untouched
+        ("gpt-6.3-astra", "max", "max"),       # Astra has `max`, unlike 5.5
         ("gpt-5.6-sol", "minimal", "none"),    # 5.6 translates `minimal` its own way
     ])
     def test_a_known_effort_is_clamped_against_the_resolved_model(
@@ -941,7 +1039,7 @@ class TestChannelEffortAcrossFamilies:
         assert profile["reasoning_effort"] == expected
 
     @pytest.mark.parametrize("model, stored", [
-        ("gpt-6.2-astra", "turbo"),  # no family has ever accepted it: corruption
+        ("gpt-6.3-astra", "turbo"),  # no family has ever accepted it: corruption
         ("gpt-5.5", "max"),          # a rung the modal renders, absent HERE: respec 6.2
     ])
     def test_an_off_ladder_value_still_falls_back_to_the_clamped_default(

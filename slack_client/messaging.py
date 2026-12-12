@@ -17,8 +17,8 @@ from slack_sdk.errors import SlackApiError
 
 import message_processor.prompts as prompts
 from message_processor.client_contract import HistoryFetchError, Message
-from config import (SUPPORTED_CHAT_MODELS, config, dev_epoch_fence_requested,
-                    pipeline_status_markers, valid_emoji_name)
+from config import (RETIRED_MODEL_SUCCESSORS, SUPPORTED_CHAT_MODELS, config,
+                    dev_epoch_fence_requested, pipeline_status_markers, valid_emoji_name)
 from message_processor import gate_context, participation_telemetry
 from message_processor import user_stop
 from message_processor.stale_send_guard import StaleSendSuppressed, visible_mutation
@@ -237,6 +237,8 @@ RESPONSE_FOOTER_FALLBACK_TEXT = "Channel settings"
 _UI_HELPER_FALLBACK_TEXTS = frozenset(
     {"Rate this response", "Settings available", RESPONSE_FOOTER_FALLBACK_TEXT}
     | set(SUPPORTED_CHAT_MODELS)
+    # Retired ids too: a footer posted while one was current stays chrome in the history rebuild.
+    | set(RETIRED_MODEL_SUCCESSORS)
 )
 
 

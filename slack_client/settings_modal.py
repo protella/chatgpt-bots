@@ -128,11 +128,11 @@ class SettingsModal(LoggerMixin):
                 email = user_data.get('email') if user_data else None
                 current_settings = await self.db.create_default_user_preferences_async(user_id, email)
         
-        # Determine which model is selected. Coerce any stale/dropped model value
-        # (e.g. an old thread override) to gpt-5.6-sol so the picker's initial_option
-        # is always a valid option.
-        from config import SUPPORTED_CHAT_MODELS
-        selected_model = current_settings.get('model', config.gpt_model)
+        # Determine which model is selected. A recognized retired id shows as its successor;
+        # any other stale/dropped model value (e.g. an old thread override) coerces to
+        # gpt-5.6-sol so the picker's initial_option is always a valid option.
+        from config import SUPPORTED_CHAT_MODELS, canonical_model
+        selected_model = canonical_model(current_settings.get('model', config.gpt_model))
         if selected_model not in SUPPORTED_CHAT_MODELS:
             selected_model = 'gpt-5.6-sol'
         
@@ -250,11 +250,14 @@ class SettingsModal(LoggerMixin):
         from message_processor.channel_steering import POLICY_MAX_CHARS
         from message_processor.participation import MODE_TO_LEVEL, VALID_LEVELS
 
-        from config import (MIGRATED_EFFORTS, SUPPORTED_CHAT_MODELS, SUPPORTED_IMAGE_MODELS,
-                            SUPPORTED_VERBOSITIES, clamp_effort, effective_channel_model,
-                            effort_ladder)
+        from config import (SUPPORTED_CHAT_MODELS, SUPPORTED_IMAGE_MODELS,
+                            SUPPORTED_VERBOSITIES, canonical_model, clamp_effort,
+                            effective_channel_model, effort_ladder, translate_migrated_effort)
 
         cs = current_settings or {}
+        # A recognized retired model renders (and so saves) as its successor; NULL stays NULL,
+        # which is inheritance.
+        stored_model = canonical_model(cs.get("model"))
 
         # The standing channel policy lives in its own reserved row, NOT in the settings row —
         # it is an operator instruction, and the memory tools, the fact cap and the fallback
@@ -299,7 +302,7 @@ class SettingsModal(LoggerMixin):
         model_element = _select(
             "channel_model",
             [(m, m) for m in SUPPORTED_CHAT_MODELS],
-            cs.get("model"),
+            stored_model,
             _workspace_default(config.gpt_model),
         )
         # The effort ladder follows the model this channel will ACTUALLY run on, which is the
@@ -311,14 +314,12 @@ class SettingsModal(LoggerMixin):
         # The inherit label is clamped against that same model for the same reason: the workspace
         # default effort is not necessarily one this channel's model accepts, and naming a value
         # the channel cannot run is the disagreement in a different place.
-        effective_model = effective_channel_model(cs.get("model"), config.gpt_model)
+        effective_model = effective_channel_model(stored_model, config.gpt_model)
         # An explicit `none`/`minimal` carries the migration rule, not a fallback: switching a
-        # Luna channel at `none` to Astra or a 6.2 model must land on `low`, as the personal modal
+        # Luna channel at `none` to Astra or 6.2 Sol must land on `low`, as the personal modal
         # does. Left raw, `_select` renders it as inherit and a plain Save writes NULL. NULL stays
         # NULL (inheritance is a choice), and other off-ladder rungs keep the inherit rendering.
-        stored_effort = cs.get("reasoning_effort")
-        if stored_effort in MIGRATED_EFFORTS:
-            stored_effort = clamp_effort(effective_model, stored_effort)
+        stored_effort = translate_migrated_effort(effective_model, cs.get("reasoning_effort"))
         effort_element = _select(
             "channel_reasoning_effort",
             [(e, e) for e in effort_ladder(effective_model)],
@@ -961,7 +962,7 @@ class SettingsModal(LoggerMixin):
         blocks.append(reasoning_block)
 
         # Add note about xhigh reasoning and temperature availability. The sampling sentence only
-        # where the ladder has a `none`: Astra, 6.1 Sol and 6.2 Astra/Sol never take temperature/top_p.
+        # where the ladder has a `none`: Astra and the 6.1/6.2 Sols never take temperature/top_p.
         effort_note = "_Extra High reasoning provides maximum accuracy but is slower and more expensive."
         if "none" in effort_values:
             effort_note += " Temperature/Top P controls are available when reasoning is set to None."
@@ -1634,6 +1635,11 @@ class SettingsModal(LoggerMixin):
         """Validate and adjust settings for compatibility"""
         validated = settings.copy()
 
+        # A stale modal can still submit a retired id: it saves as its successor, and the effort,
+        # sampling and fast-tier checks below judge that successor.
+        from config import canonical_model
+        if validated.get('model'):
+            validated['model'] = canonical_model(validated['model'])
         model = validated.get('model', config.gpt_model)
 
         # Clamp legacy/incompatible efforts per model (5.6 rejects `minimal`; 5.5 has no `max`)
@@ -1645,8 +1651,8 @@ class SettingsModal(LoggerMixin):
                 validated['reasoning_effort'] = clamped
 
         # Check if both temperature and top_p are changed for models that support them
-        # (gpt-5.5, the 5.6 family and GPT-6 Luna support temp/top_p only with
-        # reasoning=none; Astra, 6.1 Sol and 6.2 Astra/Sol never do)
+        # (gpt-5.5, the 5.6 family, GPT-6 Luna and GPT-6.1 Terra support temp/top_p only with
+        # reasoning=none; Astra and the 6.1/6.2 Sols never do)
         from config import supports_sampling
         supports_temp = supports_sampling(model, validated.get('reasoning_effort') or '')
 
@@ -1680,7 +1686,7 @@ class SettingsModal(LoggerMixin):
         display_names = {
             # Taglines follow OpenAI's own model classification (developers.openai.com/api/docs/models
             # and learn.chatgpt.com/docs/models, read 2026-09-09), shortened to fit a picker row.
-            'gpt-6.2-astra': 'GPT-6.2 Astra (Most capable)',
+            'gpt-6.3-astra': 'GPT-6.3 Astra (Most capable)',
             'gpt-6.2-sol': 'GPT-6.2 Sol (Complex work at lower cost)',
             'gpt-6.1-terra': 'GPT-6.1 Terra (Balanced, everyday work)',
             'gpt-6-luna': 'GPT-6 Luna (Fast and affordable)',
