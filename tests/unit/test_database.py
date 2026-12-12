@@ -834,13 +834,13 @@ class TestV3MigrationBackup:
         # Users exist now; re-running migrations must still take nothing (the
         # gpt56_migrated sentinel marks the DB as already on the v3 lineup).
         db.conn.execute(
-            "INSERT INTO user_preferences (slack_user_id, model) VALUES ('U1', 'gpt-5.5')")
+            "INSERT INTO user_preferences (slack_user_id, model) VALUES ('U1', 'gpt-6.1-terra')")
         db._run_migrations()
         assert _backups(tmp_path, "pre-v3-upgrade") == []
         # ... and the one-time swap did not re-fire on the user's live choice.
         assert db.conn.execute(
             "SELECT model FROM user_preferences WHERE slack_user_id='U1'"
-        ).fetchone()[0] == "gpt-5.5"
+        ).fetchone()[0] == "gpt-6.1-terra"
         db.conn.close()
 
     def test_detection_ignores_missing_sentinel_on_an_empty_prefs_table(self, tmp_path, monkeypatch):

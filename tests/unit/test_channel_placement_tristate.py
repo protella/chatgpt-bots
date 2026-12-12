@@ -227,12 +227,13 @@ class TestRerenderPreservesEdits:
     async def test_model_change_rerender_keeps_edits(self):
         host = self._host()
         client = SimpleNamespace(views_update=AsyncMock())
-        # Model swapped to gpt-5.5; participation/policy/placement edits must survive the rebuild.
-        state = _state(model="gpt-5.5", **_EDITED)
+        # Model swapped to gpt-6.2-astra; participation/policy/placement edits must survive the
+        # rebuild.
+        state = _state(model="gpt-6.2-astra", **_EDITED)
         body = {"user": {"id": "U1"}, "view": _view(state),
                 "actions": [{"action_id": "channel_model", "value": None}]}
         await host.app.actions["channel_model"](ack=AsyncMock(), body=body, client=client)
         rebuilt = client.views_update.await_args.kwargs["view"]
         _assert_edits_survived(rebuilt)
         # ...and the model itself reflects the new selection.
-        assert _block(rebuilt, "channel_model_block")["element"]["initial_option"]["value"] == "gpt-5.5"
+        assert _block(rebuilt, "channel_model_block")["element"]["initial_option"]["value"] == "gpt-6.2-astra"

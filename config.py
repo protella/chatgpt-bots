@@ -114,8 +114,8 @@ def pipeline_status(stage: str, default: str, **fmt) -> str:
 
 
 # Model knowledge cutoff dates
-# Supported models: gpt-6.3-astra (default), gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna, gpt-5.6-sol,
-# gpt-5.6-terra, gpt-5.6-luna, gpt-5.5 (gpt-6-luna doubles as the utility model)
+# Supported models: gpt-6.3-astra (default), gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna
+# (gpt-6-luna doubles as the utility model)
 MODEL_KNOWLEDGE_CUTOFFS = {
     # GPT-6.3 Astra (1.05M context, 128K max output, verified December 11, 2026)
     "gpt-6.3-astra": "May 18, 2026",
@@ -125,21 +125,13 @@ MODEL_KNOWLEDGE_CUTOFFS = {
     "gpt-6.1-terra": "June 1, 2026",
     "gpt-6-luna": "May 18, 2026",
 
-    # GPT-5.6 family (Feb 2026 cutoff, 1.05M context window, released July 9, 2026)
-    "gpt-5.6-sol": "February 16, 2026",
-    "gpt-5.6-terra": "February 16, 2026",
-    "gpt-5.6-luna": "February 16, 2026",
-
-    # GPT-5.5 (August 2025 cutoff, 1.05M context window, released April 23, 2026)
-    "gpt-5.5": "August 31, 2025",
-
     # Default fallback
     "default": "January 1, 2024"
 }
 
 # The full user-selectable model set (order = modal display order)
 SUPPORTED_CHAT_MODELS = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra",
-                         "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"]
+                         "gpt-6-luna"]
 
 # What OPENAI_SERVICE_TIER may say. `standard` is OUR name for "send no service_tier at all" —
 # the API's own default is the literal `"default"` and it does not accept `"standard"`, so the
@@ -149,21 +141,27 @@ SUPPORTED_SERVICE_TIERS = ("standard", "fast")
 # All verified live: `service_tier="fast"` returns 200 on each (5.6-sol/astra 2026-09-08;
 # gpt-6-luna 2026-09-23; gpt-6.1-sol 2026-09-29; gpt-6.1-terra 2026-10-28; gpt-6.2-astra and
 # gpt-6.2-sol 2026-11-17; gpt-6.3-astra 2026-12-11; served tier echoes `fast`).
-FAST_SERVICE_TIER_MODELS = frozenset({"gpt-5.6-sol", "gpt-6.1-terra", "gpt-6-luna",
+FAST_SERVICE_TIER_MODELS = frozenset({"gpt-6.1-terra", "gpt-6-luna",
                                       "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"})
 
-# A retired chat model -> the model that replaced it (owner, 2026-11-17: everyone on GPT-6 Astra
-# or GPT-6.1 Sol moves to the 6.2 release of the same tier, chosen or not). GPT-6.2 Astra is NOT
-# retired (owner, 2026-12-12): it stays selectable, and its users were moved to GPT-6.3 Astra once
-# by the fenced "gpt-6.3 astra move" DB step. Read by the every-boot DB normalizer (user prefs,
-# thread overrides, channel settings) and, through `canonical_model`, by config construction, the
-# composed thread config and the settings modals. Every entry points straight at the CURRENT
+# A retired chat model -> the model that replaced it. Lineup policy (owner, 2026-12-12): each
+# model class keeps at most two versions, the current one and the one before it; everything older
+# is retired, and a retired model is never brought back. That retired every GPT-5 model, each to
+# the same-tier GPT-6 model (5.5 to Astra). GPT-6.2 Astra stays selectable as Astra's previous
+# version; its users were moved to GPT-6.3 Astra once by the fenced "gpt-6.3 astra move" DB step.
+# Read by the every-boot DB normalizer (user prefs, thread overrides, channel settings), which
+# maps every retired id on every boot, and, through `canonical_model`, by config construction,
+# the composed thread config and the settings modals. Every entry points straight at the CURRENT
 # successor (gpt-6-sol and gpt-6-astra skip the intermediate releases), so one lookup is always
 # enough: nothing here chains.
 RETIRED_MODEL_SUCCESSORS = {
     "gpt-6-sol": "gpt-6.2-sol",
     "gpt-6.1-sol": "gpt-6.2-sol",
     "gpt-6-astra": "gpt-6.3-astra",
+    "gpt-5.6-sol": "gpt-6.2-sol",
+    "gpt-5.6-terra": "gpt-6.1-terra",
+    "gpt-5.6-luna": "gpt-6-luna",
+    "gpt-5.5": "gpt-6.3-astra",
 }
 
 
@@ -1436,7 +1434,7 @@ class BotConfig:
         400k window with a 50k reserve.
 
         Args:
-            model: Model name (e.g., 'gpt-6.3-astra', 'gpt-5.6-sol', 'gpt-5.5')
+            model: Model name (e.g., 'gpt-6.3-astra', 'gpt-6-luna')
 
         Returns:
             Buffered token limit for safe operation
@@ -1727,7 +1725,7 @@ class BotConfig:
         Channel settings beat personal prefs (a channel behaves the same for
         everyone in it); an explicit thread override still wins. The composed
         reasoning_effort is clamped against the composed model so a cross-layer
-        mix (e.g. channel model gpt-5.5 + user effort max) can never 400.
+        mix (e.g. channel model gpt-6.3-astra + user effort none) can never 400.
 
         On a channel turn (spec §3b) the capability keys leave the hierarchy entirely: they are
         stripped from the requester's prefs AND from the thread overrides, then resolved from

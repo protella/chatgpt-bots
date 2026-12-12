@@ -194,8 +194,8 @@ def test_fork_two_an_mcp_failure_retry_drops_the_failed_server(monkeypatch):
                                   {"type": "mcp", "server_label": "beta"}])
     cfg = _channel_config()
     cfg["enable_mcp"] = True
-    full = host._build_tools_array(cfg, "gpt-5.6-sol", surface=SURFACE_CHANNEL)
-    retry = host._build_tools_array(cfg, "gpt-5.6-sol", exclude_mcp_server="alpha",
+    full = host._build_tools_array(cfg, "gpt-6.2-sol", surface=SURFACE_CHANNEL)
+    retry = host._build_tools_array(cfg, "gpt-6.2-sol", exclude_mcp_server="alpha",
                                     surface=SURFACE_CHANNEL)
     def labels(tools):
         return {t.get("server_label") for t in tools if t.get("type") == "mcp"}
@@ -215,14 +215,14 @@ def test_fork_three_the_timeout_retry_drops_the_local_tools_entirely(mock_env):
 
 
 def test_fork_four_the_model_fallback_changes_the_mcp_eligibility(monkeypatch):
-    """MCP rides only on gpt-5*, so a fallback to another family legitimately changes the
-    array. Documented, and the only model-driven difference."""
+    """MCP rides only on the supported chat models, so a fallback to another family
+    legitimately changes the array. Documented, and the only model-driven difference."""
     monkeypatch.setattr(config, "mcp_enabled_default", True)
     host = _tools_host(mcp_tools=[{"type": "mcp", "server_label": "alpha"}])
     cfg = _channel_config()
     cfg["enable_mcp"] = True
     assert any(t.get("type") == "mcp"
-               for t in host._build_tools_array(cfg, "gpt-5.6-sol", surface=SURFACE_CHANNEL))
+               for t in host._build_tools_array(cfg, "gpt-6.2-sol", surface=SURFACE_CHANNEL))
     assert not any(t.get("type") == "mcp"
                    for t in host._build_tools_array(cfg, "o4-mini", surface=SURFACE_CHANNEL))
 

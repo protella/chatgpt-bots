@@ -46,44 +46,45 @@ def modal():
 def test_knowledge_cutoffs_only_supported_models():
     assert set(MODEL_KNOWLEDGE_CUTOFFS) == {
         "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
-        "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "default"
+        "default"
     }
 
 
 def test_model_picker_offers_supported_lineup(modal):
     blocks = modal._build_modal_blocks(
-        settings={"model": "gpt-5.6-sol"}, selected_model="gpt-5.6-sol",
+        settings={"model": "gpt-6.2-sol"}, selected_model="gpt-6.2-sol",
         is_new_user=False, in_thread=False, scope="global",
     )
     model_block = next(b for b in blocks if b.get("block_id") == "model_block")
     options = [o["value"] for o in model_block["accessory"]["options"]]
     assert options == SUPPORTED_CHAT_MODELS
     assert options == ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra",
-                       "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"]
+                       "gpt-6-luna"]
 
 
-def test_modal_keeps_gpt55_selectable(modal):
-    """gpt-5.5 stays a valid initial_option (still supported)."""
+def test_modal_no_longer_offers_any_gpt5_model(modal):
+    """Owner, 2026-12-12: every GPT-5 model is retired, so none is a picker option."""
     blocks = modal._build_modal_blocks(
-        settings={"model": "gpt-5.5"}, selected_model="gpt-5.5",
+        settings={"model": "gpt-6.3-astra"}, selected_model="gpt-6.3-astra",
         is_new_user=False, in_thread=True, scope="thread",
     )
     model_block = next(b for b in blocks if b.get("block_id") == "model_block")
-    initial = model_block["accessory"]["initial_option"]["value"]
-    assert initial == "gpt-5.5"
+    options = [o["value"] for o in model_block["accessory"]["options"]]
+    assert not [m for m in options if m.startswith("gpt-5")]
 
 
 def test_validate_settings_strips_temp_when_reasoning_active(modal):
     validated = modal.validate_settings(
-        {"model": "gpt-5.6-sol", "reasoning_effort": "low", "temperature": 0.5, "top_p": 0.9}
+        {"model": "gpt-6-luna", "reasoning_effort": "low", "temperature": 0.5, "top_p": 0.9}
     )
     assert "temperature" not in validated
     assert "top_p" not in validated
 
 
 def test_validate_settings_keeps_temp_with_reasoning_none(modal):
-    # Verified live 2026-07-09: 5.6 accepts temperature/top_p at effort=none
-    for model in ("gpt-5.6-sol", "gpt-5.5"):
+    # GPT-6 Luna (verified live 2026-09-23) and GPT-6.1 Terra (2026-10-28) accept
+    # temperature/top_p at effort=none
+    for model in ("gpt-6-luna", "gpt-6.1-terra"):
         validated = modal.validate_settings(
             {"model": model, "reasoning_effort": "none", "temperature": 0.5, "top_p": 0.9}
         )
@@ -151,7 +152,7 @@ def test_one_time_sol_reset_stands_down_once_astra_has_migrated(temp_db):
     # fresh DB, so remove it to exercise the one-time path real DBs will take.
     temp_db.conn.execute("ALTER TABLE user_preferences DROP COLUMN gpt56_migrated")
     _insert_user(temp_db, "U1", "gpt-4o", "high")
-    _insert_user(temp_db, "U2", "gpt-5.5", "xhigh")
+    _insert_user(temp_db, "U2", "gpt-6.1-terra", "xhigh")
     temp_db._run_migrations()
 
     from config import config as bot_config
@@ -162,26 +163,26 @@ def test_one_time_sol_reset_stands_down_once_astra_has_migrated(temp_db):
     }
     assert rows == {
         "U1": (bot_config.gpt_model, "high"),   # dropped model coerced, effort KEPT
-        "U2": ("gpt-5.5", "xhigh"),             # supported model left alone entirely
+        "U2": ("gpt-6.1-terra", "xhigh"),       # supported model left alone entirely
     }
     assert 'gpt56_migrated' in _columns(temp_db, "user_preferences")
 
 
 def test_one_time_migration_runs_once(temp_db):
-    """After the sentinel exists, users who re-pick gpt-5.5 keep it."""
+    """After the sentinel exists, users who re-pick another model keep it."""
     temp_db._run_migrations()  # plants gpt56_migrated
-    _insert_user(temp_db, "U1", "gpt-5.5", "xhigh")
+    _insert_user(temp_db, "U1", "gpt-6.1-terra", "xhigh")
     temp_db._run_migrations()  # must NOT re-swap
     row = temp_db.conn.execute(
         "SELECT model, reasoning_effort FROM user_preferences WHERE slack_user_id='U1'"
     ).fetchone()
-    assert (row["model"], row["reasoning_effort"]) == ("gpt-5.5", "xhigh")
+    assert (row["model"], row["reasoning_effort"]) == ("gpt-6.1-terra", "xhigh")
 
 
 def test_normalizer_coerces_dropped_models_after_sentinel(temp_db):
     temp_db._run_migrations()
     _insert_user(temp_db, "U1", "gpt-5.1")     # dropped -> sol
-    _insert_user(temp_db, "U2", "gpt-5.6-terra")  # supported -> untouched
+    _insert_user(temp_db, "U2", "gpt-6.1-terra")  # supported -> untouched
     temp_db._run_migrations()
     rows = {
         r["slack_user_id"]: r["model"]
@@ -189,20 +190,20 @@ def test_normalizer_coerces_dropped_models_after_sentinel(temp_db):
     }
     # The reset target is `config.gpt_model`, read at run time — not a literal.
     from config import config as bot_config
-    assert rows == {"U1": bot_config.gpt_model, "U2": "gpt-5.6-terra"}
+    assert rows == {"U1": bot_config.gpt_model, "U2": "gpt-6.1-terra"}
 
 
 def test_normalizer_clamps_stored_efforts(temp_db):
     temp_db._run_migrations()
-    _insert_user(temp_db, "U1", "gpt-5.6-luna", "minimal")  # 400 on 5.6 -> none
-    _insert_user(temp_db, "U2", "gpt-5.5", "max")           # no max on 5.5 -> xhigh
+    _insert_user(temp_db, "U1", "gpt-6-luna", "minimal")    # 400 on Luna -> none
+    _insert_user(temp_db, "U2", "gpt-6.2-sol", "minimal")   # no none/minimal on 6.2 Sol -> low
     temp_db._run_migrations()
     rows = {
         r["slack_user_id"]: r["reasoning_effort"]
         for r in temp_db.conn.execute(
             "SELECT slack_user_id, reasoning_effort FROM user_preferences")
     }
-    assert rows == {"U1": "none", "U2": "xhigh"}
+    assert rows == {"U1": "none", "U2": "low"}
 
 
 def test_migration_normalizes_thread_overrides(temp_db):
@@ -236,11 +237,12 @@ def test_migration_normalizes_thread_overrides(temp_db):
 
     cfg3 = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C1:3'").fetchone()["config_json"])
-    assert cfg3 == {"model": "gpt-5.5", "reasoning_effort": "xhigh"}  # kept 5.5, clamped max
+    # Retired 5.5 renamed to its successor (2026-12-12); `max` is on Astra's ladder.
+    assert cfg3 == {"model": "gpt-6.3-astra", "reasoning_effort": "max"}
 
     cfg4 = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C1:4'").fetchone()["config_json"])
-    assert cfg4 == {"model": "gpt-5.6-luna", "reasoning_effort": "none"}  # clamped minimal
+    assert cfg4 == {"model": "gpt-6-luna", "reasoning_effort": "none"}  # renamed, clamped minimal
 
 
 def test_migration_is_idempotent(temp_db):
@@ -286,7 +288,7 @@ def test_the_normalizer_clamps_a_stored_none_effort_on_gpt6(temp_db):
     temp_db._run_migrations()
     _insert_user(temp_db, "U1", "gpt-6.3-astra", "none")
     _insert_user(temp_db, "U2", "gpt-6.3-astra", "minimal")
-    _insert_user(temp_db, "U3", "gpt-5.6-sol", "none")     # still legal there — untouched
+    _insert_user(temp_db, "U3", "gpt-6-luna", "none")      # still legal there — untouched
     temp_db.conn.execute(
         "INSERT INTO threads (thread_id, channel_id, thread_ts, config_json) VALUES (?, ?, ?, ?)",
         ("C2:1", "C2", "1", json.dumps({"model": "gpt-6.3-astra", "reasoning_effort": "none"})),
@@ -401,6 +403,54 @@ def test_the_normalizer_renames_gpt6_sol_to_its_successor(temp_db, monkeypatch):
     _assert_converged()
     temp_db._run_migrations()
     _assert_converged()
+
+
+@pytest.mark.parametrize("old, new", [
+    ("gpt-5.6-sol", "gpt-6.2-sol"),
+    ("gpt-5.6-terra", "gpt-6.1-terra"),
+    ("gpt-5.6-luna", "gpt-6-luna"),
+    ("gpt-5.5", "gpt-6.3-astra"),
+])
+def test_the_normalizer_moves_every_gpt5_model_to_its_successor(temp_db, monkeypatch, old, new):
+    """Owner, 2026-12-12: every GPT-5 model is retired. A user pref, thread override and channel
+    setting on one lands on the same-tier GPT-6 model every boot, not on the workspace default
+    (pinned to gpt-6.2-astra, which is no successor, so a reset cannot pass as a rename).
+
+    Efforts are judged against the SUCCESSOR's real ladder, not a blanket `minimal -> low`:
+    6.2 Sol and 6.3 Astra have no `none` (both land on `low`); Terra and Luna keep `none`, and a
+    stored `minimal` there means `none`. The DB may leave a Terra/Luna `minimal` for the runtime
+    `clamp_effort` to translate, so what is asserted is the effort the turn actually runs."""
+    from config import clamp_effort, config as bot_config, effort_ladder
+    monkeypatch.setattr(bot_config, "gpt_model", "gpt-6.2-astra")
+    no_none = "none" not in effort_ladder(new)
+    landing = {"none": "low" if no_none else "none",
+               "minimal": "low" if no_none else "none",
+               "high": "high", "max": "max"}
+    temp_db._run_migrations()
+    for n, effort in enumerate(landing):
+        _insert_user(temp_db, f"U{n}", old, effort)
+        temp_db.conn.execute(
+            "INSERT INTO threads (thread_id, channel_id, thread_ts, config_json) "
+            "VALUES (?, ?, ?, ?)",
+            (f"T{n}:1", f"T{n}", "1", json.dumps({"model": old, "reasoning_effort": effort})))
+        temp_db.conn.execute(
+            "INSERT INTO channel_settings (channel_id, model, reasoning_effort) VALUES (?, ?, ?)",
+            (f"C{n}", old, effort))
+    temp_db._run_migrations()
+
+    stored = [(r["model"], r["reasoning_effort"]) for r in temp_db.conn.execute(
+        "SELECT model, reasoning_effort FROM user_preferences ORDER BY slack_user_id")]
+    stored += [(c["model"], c.get("reasoning_effort")) for c in (
+        json.loads(r["config_json"]) for r in temp_db.conn.execute(
+            "SELECT config_json FROM threads ORDER BY thread_id"))]
+    stored += [(r["model"], r["reasoning_effort"]) for r in temp_db.conn.execute(
+        "SELECT model, reasoning_effort FROM channel_settings ORDER BY channel_id")]
+    assert len(stored) == 3 * len(landing)
+    expected = list(landing.items()) * 3
+    for (model, effort), (original, landed) in zip(stored, expected):
+        assert model == new
+        assert effort in (original, landed)
+        assert clamp_effort(model, effort) == landed
 
 
 @pytest.mark.parametrize("model", ["gpt-6.3-astra", "gpt-6.2-sol"])
@@ -755,13 +805,13 @@ def test_gpt6_migration_does_not_run_a_second_time(temp_db):
     ).fetchone()["model"] == "gpt-6.3-astra"
 
     temp_db.conn.execute(
-        "UPDATE user_preferences SET model = 'gpt-5.6-sol' WHERE slack_user_id = 'U1'")
+        "UPDATE user_preferences SET model = 'gpt-6.2-sol' WHERE slack_user_id = 'U1'")
     temp_db._run_migrations()
 
     row = temp_db.conn.execute(
         "SELECT model, reasoning_effort FROM user_preferences WHERE slack_user_id = 'U1'"
     ).fetchone()
-    assert (row["model"], row["reasoning_effort"]) == ("gpt-5.6-sol", "high")
+    assert (row["model"], row["reasoning_effort"]) == ("gpt-6.2-sol", "high")
 
 
 # --- the Astra swap is atomic (codex: blocker) ---
@@ -798,11 +848,13 @@ def test_gpt6_migration_rolls_back_entirely_when_a_later_update_fails(temp_db):
     got migrated. SQLite's DDL is transactional, so the rollback takes the column too.
     """
     _drop_gpt6_sentinel(temp_db)
-    _insert_user(temp_db, "U1", "gpt-5.6-sol", "high",
+    # A selectable pre-swap model (gpt-5.6-sol until 2026-12-12): a retired id would be renamed
+    # by the every-boot normalizer even when this step fails, masking the rollback.
+    _insert_user(temp_db, "U1", "gpt-6.2-sol", "high",
                  image_model="gpt-image-2", image_quality="low")
     temp_db.conn.execute(
         "INSERT INTO threads (thread_id, channel_id, thread_ts, config_json) VALUES (?, ?, ?, ?)",
-        ("C9:1", "C9", "1", json.dumps({"model": "gpt-5.6-sol", "reasoning_effort": "high"})),
+        ("C9:1", "C9", "1", json.dumps({"model": "gpt-6.2-sol", "reasoning_effort": "high"})),
     )
 
     real_conn = temp_db.conn
@@ -819,10 +871,10 @@ def test_gpt6_migration_rolls_back_entirely_when_a_later_update_fails(temp_db):
         "WHERE slack_user_id = 'U1'"
     ).fetchone()
     assert (row["model"], row["reasoning_effort"], row["image_model"],
-            row["image_quality"]) == ("gpt-5.6-sol", "high", "gpt-image-2", "low")
+            row["image_quality"]) == ("gpt-6.2-sol", "high", "gpt-image-2", "low")
     cfg = json.loads(temp_db.conn.execute(
         "SELECT config_json FROM threads WHERE thread_id = 'C9:1'").fetchone()["config_json"])
-    assert cfg["model"] == "gpt-5.6-sol"
+    assert cfg["model"] == "gpt-6.2-sol"
 
     # The retry has to find the migration still pending and finish it.
     temp_db._run_migrations()

@@ -23,7 +23,7 @@ class TestBotConfig:
         assert config.openai_api_key == 'sk-test-key'
         
         # Check model configuration
-        assert config.gpt_model == 'gpt-5.6-sol'
+        assert config.gpt_model == 'gpt-6.2-sol'
         assert config.default_reasoning_effort == 'medium'
         assert config.default_verbosity == 'medium'
     
@@ -235,7 +235,7 @@ class TestBotConfig:
         config = BotConfig()
         thread_config = config.get_thread_config()
         
-        assert thread_config["model"] == 'gpt-5.6-sol'
+        assert thread_config["model"] == 'gpt-6.2-sol'
         assert thread_config["temperature"] == 0.7
         assert thread_config["max_tokens"] == 4096
         assert thread_config["reasoning_effort"] == 'medium'
@@ -477,7 +477,7 @@ class TestBotConfig:
         )
         
         # Verify defaults are used
-        assert thread_config["model"] == 'gpt-5.6-sol'
+        assert thread_config["model"] == 'gpt-6.2-sol'
         assert thread_config["reasoning_effort"] == 'medium'
         assert thread_config["verbosity"] == 'medium'
         
@@ -982,7 +982,8 @@ class TestRetiredModelIds:
     def test_every_successor_is_supported_and_never_itself_retired(self):
         from config import RETIRED_MODEL_SUCCESSORS, SUPPORTED_CHAT_MODELS
         assert set(RETIRED_MODEL_SUCCESSORS) == {
-            "gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra"}
+            "gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra",
+            "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"}
         for successor in RETIRED_MODEL_SUCCESSORS.values():
             assert successor in SUPPORTED_CHAT_MODELS
             assert successor not in RETIRED_MODEL_SUCCESSORS
@@ -993,6 +994,23 @@ class TestRetiredModelIds:
         assert "gpt-6.2-astra" in SUPPORTED_CHAT_MODELS
         assert "gpt-6.2-astra" not in RETIRED_MODEL_SUCCESSORS
 
+    @pytest.mark.parametrize("retired, successor", [
+        ("gpt-5.6-sol", "gpt-6.2-sol"),
+        ("gpt-5.6-terra", "gpt-6.1-terra"),
+        ("gpt-5.6-luna", "gpt-6-luna"),
+        ("gpt-5.5", "gpt-6.3-astra"),
+    ])
+    def test_every_gpt5_model_maps_to_its_same_tier_gpt6_model(
+            self, mock_env, monkeypatch, retired, successor):
+        """Owner, 2026-12-12: all GPT-5 models retired; none stays selectable."""
+        from config import SUPPORTED_CHAT_MODELS, canonical_model
+        assert retired not in SUPPORTED_CHAT_MODELS
+        assert canonical_model(retired) == successor
+        monkeypatch.setenv("GPT_MODEL", retired)
+        config = BotConfig()
+        assert config.gpt_model == successor
+        config.validate()
+
 
 class TestFastTierPreference:
     """`service_tier` is a PERSONAL setting that rides the config hierarchy like any other."""
@@ -1000,8 +1018,7 @@ class TestFastTierPreference:
     def test_fast_tier_eligible_models(self):
         from config import FAST_SERVICE_TIER_MODELS
         assert FAST_SERVICE_TIER_MODELS == frozenset(
-            {"gpt-5.6-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.2-astra",
-             "gpt-6.2-sol"})
+            {"gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"})
         assert "gpt-5.6-luna" not in FAST_SERVICE_TIER_MODELS
         assert "gpt-5.5" not in FAST_SERVICE_TIER_MODELS
 
@@ -1035,7 +1052,8 @@ class TestChannelEffortAcrossFamilies:
         ("gpt-6.3-astra", "minimal", "low"),   # legacy token, same landing
         ("gpt-6.3-astra", "high", "high"),     # on the ladder: untouched
         ("gpt-6.3-astra", "max", "max"),       # Astra has `max`, unlike 5.5
-        ("gpt-5.6-sol", "minimal", "none"),    # 5.6 translates `minimal` its own way
+        ("gpt-6-luna", "minimal", "none"),     # Luna translates `minimal` its own way
+        ("gpt-5.5", "max", "max"),             # retired 5.5 resolves to Astra, which has `max`
     ])
     def test_a_known_effort_is_clamped_against_the_resolved_model(
             self, mock_env, model, stored, expected):
@@ -1047,15 +1065,12 @@ class TestChannelEffortAcrossFamilies:
 
     @pytest.mark.parametrize("model, stored", [
         ("gpt-6.3-astra", "turbo"),  # no family has ever accepted it: corruption
-        ("gpt-5.5", "max"),          # a rung the modal renders, absent HERE: respec 6.2
     ])
     def test_an_off_ladder_value_still_falls_back_to_the_clamped_default(
             self, mock_env, model, stored):
         """The exception is `none`/`minimal` and nothing else.
 
-        A stored `max` on gpt-5.5 stays refused: `max` is a real rung the settings modal
-        renders, and nudging it to `xhigh` would leave the resolver claiming an effort the
-        modal shows as inherited.
+        (The gpt-5.5 `max` row left with GPT-5, 2026-12-12: every selectable model has `max`.)
         """
         from config import BotConfig, clamp_effort
         config = BotConfig()

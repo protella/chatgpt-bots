@@ -40,23 +40,17 @@ Add a dep by editing `requirements.in`, running `make lock`, and committing both
 - System prompts ride as the `developer` role.
 
 ### Models
-Selectable: **gpt-6.3-astra** (default), **gpt-6.2-astra**, **gpt-6.2-sol**, **gpt-6.1-terra**, **gpt-6-luna** (also `UTILITY_MODEL`),
-**gpt-5.6-sol/terra/luna** and **gpt-5.5**. Everything else — GPT-4.x, gpt-5, nano/mini,
-gpt-5-chat, gpt-5.1–5.4, gpt-6-astra, gpt-6-sol, gpt-6.1-sol — is gone. A stored or `.env` pick
-of one of those three GPT-6 ids moves to its successor (`RETIRED_MODEL_SUCCESSORS`).
+Selectable: **gpt-6.3-astra** (default), **gpt-6.2-astra**, **gpt-6.2-sol**, **gpt-6.1-terra**,
+**gpt-6-luna** (also `UTILITY_MODEL`). Policy: at most two versions per class, current + previous.
+Everything else — GPT-4.x, every GPT-5 model (gpt-5.6-sol/terra/luna and gpt-5.5 included),
+gpt-6-astra, gpt-6-sol, gpt-6.1-sol — is gone. A stored or `.env` pick of a retired id in
+`RETIRED_MODEL_SUCCESSORS` (the three GPT-6 ids, the 5.6 tiers, gpt-5.5) moves to its successor.
 
 - **GPT-6**: 6.3/6.2 Astra and 6.2 Sol have no `none` (ladder `low..max`) and never take
   `temperature`/`top_p`; Luna and 6.1 Terra carry the full `none..max` ladder and take sampling only at
-  `none`. All of them cache via `prompt_cache_options {"ttl":"30m"}` (never
-  `prompt_cache_retention`).
-
-- **GPT-5.6 family** (1.05M context, Feb 2026 cutoff): hybrid — `temperature`/`top_p` are legal
-  only when `reasoning_effort=none`, otherwise temperature is forced to 1.0. Effort ladder is
-  `none/low/medium/high/xhigh/max`; **`minimal` is a hard 400**, so route every stored effort
-  through `clamp_effort(model, effort)` in `config.py`. Implicit prompt caching: send
-  `prompt_cache_key`, never `prompt_cache_retention` (deprecated on 5.6).
-- **gpt-5.5**: same shape, but effort tops out at `xhigh` (no `max`), and it keeps explicit
-  `prompt_cache_retention: 24h`.
+  `none`. **`minimal` is a hard 400**, so route every stored effort through
+  `clamp_effort(model, effort)` in `config.py`. All of them cache via
+  `prompt_cache_options {"ttl":"30m"}` (never `prompt_cache_retention`).
 
 ### Threading & state
 `ThreadStateManager` holds per-thread state in memory, keyed `channel_id:thread_ts`, with locks to

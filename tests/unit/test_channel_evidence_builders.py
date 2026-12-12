@@ -446,8 +446,8 @@ class TestCapabilityState:
         """Asked for its context window the bot answered "I'm not given a reliable context-window
         size, so I won't invent one" — honest, and still wrong: the number was in config the whole
         time, driving the token accounting."""
-        out = build_capability_state_suffix({"model": "gpt-5.6-sol"})
-        assert "model: gpt-5.6-sol" in out
+        out = build_capability_state_suffix({"model": "gpt-6.2-sol"})
+        assert "model: gpt-6.2-sol" in out
         assert "knowledge cutoff" in out
         assert "Context window" in out and "usable for input here" in out
 

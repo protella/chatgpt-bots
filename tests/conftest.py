@@ -68,7 +68,8 @@ def mock_env(monkeypatch):
         # GPT_MODEL and DEFAULT_VERBOSITY must be REAL values: config.validate() refuses to boot
         # on either one outside its allowlist, because the channel capability resolver falls back
         # to them and an unusable fallback would turn one bad channel row into a 400.
-        'GPT_MODEL': 'gpt-5.6-sol',
+        # gpt-6.2-sol since GPT-5 retired (2026-12-12): gpt-5.6-sol already ran as it.
+        'GPT_MODEL': 'gpt-6.2-sol',
         'DEFAULT_REASONING_EFFORT': 'medium',
         'DEFAULT_VERBOSITY': 'medium',
         'UTILITY_REASONING_EFFORT': 'low',

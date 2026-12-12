@@ -72,7 +72,7 @@ class TestStaleSelectCoercion:
             "input_fidelity": "medium",
             "vision_detail": "extreme",
         }
-        blocks = modal._build_modal_blocks(stale, selected_model="gpt-5.6-sol")
+        blocks = modal._build_modal_blocks(stale, selected_model="gpt-6.2-sol")
         self._assert_all_initial_options_valid(blocks)
 
     def test_stale_image_model_falls_back_to_a_real_option(self, modal):
@@ -100,8 +100,29 @@ class TestStaleSelectCoercion:
 
     def test_empty_settings_are_valid(self, modal):
         # A brand-new user with no stored image prefs must also render a valid modal.
-        blocks = modal._build_modal_blocks({}, selected_model="gpt-5.6-sol")
+        blocks = modal._build_modal_blocks({}, selected_model="gpt-6.2-sol")
         self._assert_all_initial_options_valid(blocks)
+
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_stored_model_falls_back_to_the_workspace_default(
+            self, monkeypatch):
+        """The public builder's fallback (was a hard-coded gpt-5.6-sol until GPT-5 retired,
+        2026-12-12) is config.gpt_model, and it must be one of the rendered options."""
+        from unittest.mock import AsyncMock
+
+        from config import config
+        monkeypatch.setattr(config, "gpt_model", "gpt-6-luna")
+        monkeypatch.setattr(config, "enable_user_memory", False)
+        db = MagicMock()
+        db.create_modal_session_async = AsyncMock()
+        view = await SettingsModal(db=db).build_settings_modal(
+            "U_TEST", "trigger", current_settings={"model": "gpt-4o"})
+        element = next(b["accessory"] for b in view["blocks"]
+                       if b.get("block_id") == "model_block")
+        initial = element["initial_option"]["value"]
+        assert initial == "gpt-6-luna"
+        assert initial in {opt["value"] for opt in element["options"]}
 
 
 # ============================================================ shape × tier image sizing
@@ -308,19 +329,24 @@ class TestFastTierControl:
         assert accessory["options"][0]["value"] == "fast"
 
     def test_a_saved_opt_in_is_the_same_option_object(self, modal, monkeypatch):
-        blocks = self._blocks(modal, monkeypatch, tier="fast", model="gpt-5.6-sol",
+        blocks = self._blocks(modal, monkeypatch, tier="fast", model="gpt-6.2-sol",
                               settings={"service_tier": "fast"})
         accessory = blocks[0]["accessory"]
         assert accessory["initial_options"][0] is accessory["options"][0]
 
     def test_an_ineligible_model_gets_a_context_line_naming_it(self, modal, monkeypatch):
-        blocks = self._blocks(modal, monkeypatch, tier="fast", model="gpt-5.6-luna")
+        # Every selectable model is fast-eligible since GPT-5 retired (2026-12-12), so Luna is
+        # made ineligible here to keep the context line covered.
+        import config as config_module
+        monkeypatch.setattr(config_module, "FAST_SERVICE_TIER_MODELS",
+                            config_module.FAST_SERVICE_TIER_MODELS - {"gpt-6-luna"})
+        blocks = self._blocks(modal, monkeypatch, tier="fast", model="gpt-6-luna")
         assert len(blocks) == 1 and blocks[0]["type"] == "context"
         text = blocks[0]["elements"][0]["text"]
         assert "not available on" in text
         # The display name, not the raw model id.
-        assert "GPT-5.6 Luna (Fast and affordable)" in text
-        assert "gpt-5.6-luna" not in text
+        assert "GPT-6 Luna (Fast and affordable)" in text
+        assert "gpt-6-luna" not in text
 
     def test_the_admin_gate_wins_over_an_eligible_model(self, modal, monkeypatch):
         blocks = self._blocks(modal, monkeypatch, tier="standard", model="gpt-6.3-astra")
@@ -356,9 +382,14 @@ class TestFastTierExtraction:
         # Global preference updates are partial, so omission preserves the stored column.
         assert "service_tier" not in modal.extract_form_values({"values": {}})
 
-    def test_validate_drops_the_tier_on_an_ineligible_model(self, modal):
+    def test_validate_drops_the_tier_on_an_ineligible_model(self, modal, monkeypatch):
+        # Every selectable model is fast-eligible since GPT-5 retired (2026-12-12), so Luna is
+        # made ineligible here.
+        import config as config_module
+        monkeypatch.setattr(config_module, "FAST_SERVICE_TIER_MODELS",
+                            config_module.FAST_SERVICE_TIER_MODELS - {"gpt-6-luna"})
         assert "service_tier" not in modal.validate_settings(
-            {"model": "gpt-5.5", "service_tier": "fast"})
+            {"model": "gpt-6-luna", "service_tier": "fast"})
         assert modal.validate_settings(
             {"model": "gpt-6.3-astra", "service_tier": "fast"})["service_tier"] == "fast"
 

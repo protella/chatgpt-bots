@@ -74,7 +74,7 @@ like a teammate, on by default:
 ## Requirements
 
 - **Python 3.12** (what the bot is developed and tested on), plus `git` and `make`
-- **An OpenAI API key** with access to the GPT-5.6 family and `gpt-image-2`
+- **An OpenAI API key** with access to the GPT-6 models and `gpt-image-2`
 - **A Slack workspace** where you can create and install apps
 - **A host that can run a persistent process** (Linux or macOS)
 - **Optional system packages** for document handling:
@@ -204,15 +204,12 @@ All chat models share a 1.05M-token context window and prompt caching. Users pic
 | `gpt-6.2-sol` | Complex work at lower cost |
 | `gpt-6.1-terra` | Balanced, everyday work |
 | `gpt-6-luna` | Fast and affordable; also runs the bot's internal utility calls |
-| `gpt-5.6-sol` | Previous-generation flagship, still selectable |
-| `gpt-5.6-terra` | Previous-generation balanced tier |
-| `gpt-5.6-luna` | Previous-generation fast tier |
-| `gpt-5.5` | Older flagship, still selectable |
 | `gpt-image-2` | Image generation and editing |
 
-Reasoning effort runs `none → low → medium → high → xhigh → max` on GPT-6 Luna, GPT-6.1 Terra and the 5.6
-family; GPT-6.3 Astra, GPT-6.2 Astra and GPT-6.2 Sol have no `none`, and gpt-5.5 has no `max` (the settings modal adapts the list
-to the chosen model).
+Reasoning effort runs `none → low → medium → high → xhigh → max` on GPT-6 Luna and GPT-6.1 Terra;
+GPT-6.3 Astra, GPT-6.2 Astra and GPT-6.2 Sol have no `none` (the settings modal adapts the list
+to the chosen model). Each model class keeps at most two versions, the current one and the one
+before it; a stored pick of a retired model moves to the same tier's current model.
 
 ### Token budget
 

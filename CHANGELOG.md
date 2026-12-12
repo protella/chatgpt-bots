@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.5.4] - 2026-12-12
+
+### 🗑️ Removed
+
+- **All GPT-5 models** (GPT-5.6 Sol, Terra and Luna, and GPT-5.5). Anyone on one moves to the
+  same-tier GPT-6 model: 5.6 Sol to GPT-6.2 Sol, 5.6 Terra to GPT-6.1 Terra, 5.6 Luna to GPT-6
+  Luna, and 5.5 to GPT-6.3 Astra.
+
 ## [3.5.3] - 2026-12-12
 
 ### ✨ Added

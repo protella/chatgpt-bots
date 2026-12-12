@@ -381,7 +381,7 @@ async def test_an_old_modal_submission_preserves_the_new_fields(capability_db):
 
     host = _settings_host(capability_db)
     old_state = {
-        "channel_model_block": {"channel_model": {"selected_option": {"value": "gpt-5.5"}}},
+        "channel_model_block": {"channel_model": {"selected_option": {"value": "gpt-6.2-astra"}}},
         "channel_effort_block": {"channel_reasoning_effort": {"selected_option": {"value": "inherit"}}},
         "channel_verbosity_block": {"channel_verbosity": {"selected_option": {"value": "high"}}},
         "participation_block": {"participation_level": {"selected_option": {"value": "on"}}},
@@ -399,7 +399,7 @@ async def test_an_old_modal_submission_preserves_the_new_fields(capability_db):
     assert (row["enable_web_search"], row["enable_mcp"]) == (0, 0)
     assert row["image_model"] == "gpt-image-1"
     # …while the fields that submission DID carry still landed.
-    assert (row["model"], row["verbosity"]) == ("gpt-5.5", "high")
+    assert (row["model"], row["verbosity"]) == ("gpt-6.2-astra", "high")
 
 
 def test_a_retired_channel_model_renders_as_its_successor(monkeypatch):
@@ -489,7 +489,11 @@ async def test_a_stale_channel_submission_saves_the_successor(capability_db, mon
 # 23517242…8d560580.
 # RE-PINNED 2026-12-12 (gpt-6.2-astra back in the picker as "Previous version"). The delta is that
 # one new picker row only: stripping the gpt-6.2-astra option reproduces 84998e1e…c22632b9.
-_PERSONAL_MODAL_GOLDEN = "f42c17cd3e4d365c3ffa7156d2b838f940ed456e540da51f8659b6634630e54c"
+# RE-PINNED 2026-12-12 (every GPT-5 model retired). The fixture's stored gpt-5.6-terra now renders
+# as its successor gpt-6.1-terra, and the four GPT-5 picker rows are gone. Diffed block by block
+# against a render of the previous source (f42c17cd…4630e54c): per view, exactly the selected
+# row's value and label (gpt-5.6-terra -> gpt-6.1-terra) and the four removed 5.x options.
+_PERSONAL_MODAL_GOLDEN = "f0c2a008386cea2421e2db4e8975cd9e9121f4821dbba2fcd61df11356568df7"
 
 
 @pytest.mark.asyncio

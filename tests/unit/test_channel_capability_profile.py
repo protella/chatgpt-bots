@@ -36,7 +36,7 @@ class FakeDB:
 
 
 ALICE = {
-    "model": "gpt-5.5",
+    "model": "gpt-6.2-astra",
     "reasoning_effort": "xhigh",
     "verbosity": "high",
     "enable_web_search": False,
@@ -48,7 +48,7 @@ ALICE = {
     "custom_instructions": "be terse",
 }
 BOB = {
-    "model": "gpt-5.6-terra",
+    "model": "gpt-6.1-terra",
     "reasoning_effort": "none",
     "verbosity": "low",
     "enable_web_search": True,
@@ -80,7 +80,7 @@ def test_capability_keys_are_exactly_the_approved_set():
 
 def test_dm_path_is_the_documented_legacy_hierarchy(cfg):
     """defaults <- user prefs <- channel shared settings <- thread overrides, clamped."""
-    channel_settings = {"model": "gpt-5.6-luna", "reasoning_effort": None, "verbosity": None}
+    channel_settings = {"model": "gpt-6-luna", "reasoning_effort": None, "verbosity": None}
     overrides = {"verbosity": "medium"}
 
     expected = cfg._default_thread_config()
@@ -97,7 +97,7 @@ def test_dm_path_is_the_documented_legacy_hierarchy(cfg):
 
 def test_dm_default_is_off_and_keeps_requester_capabilities(cfg):
     dm = cfg.get_thread_config(user_id="U_ALICE", db=_db(), channel_id="D1")
-    assert dm["model"] == "gpt-5.5"
+    assert dm["model"] == "gpt-6.2-astra"
     assert dm["enable_web_search"] is False
     assert dm["image_model"] == "gpt-image-1"
     # Explicitly passing the default must not change a thing.
@@ -126,22 +126,25 @@ def test_two_dm_requesters_still_differ(cfg):
 # --------------------------------------------------------------------- channel turns
 
 def test_two_requesters_resolve_to_identical_capabilities(cfg):
-    db = _db({"model": "gpt-5.6-luna", "reasoning_effort": "low", "verbosity": None})
+    db = _db({"model": "gpt-6-luna", "reasoning_effort": "low", "verbosity": None})
     alice = cfg.get_thread_config(user_id="U_ALICE", db=db, channel_id="C1", channel_turn=True)
     bob = cfg.get_thread_config(user_id="U_BOB", db=db, channel_id="C1", channel_turn=True)
 
     for key in CHANNEL_CAPABILITY_KEYS:
         assert alice[key] == bob[key], key
-    assert alice["model"] == "gpt-5.6-luna"
+    assert alice["model"] == "gpt-6-luna"
     assert alice["reasoning_effort"] == "low"
     assert alice["verbosity"] == cfg.default_verbosity
 
 
-def test_thread_overrides_cannot_reclaim_a_capability(cfg):
-    overrides = {"model": "gpt-5.5", "enable_web_search": False, "temperature": 0.9}
+def test_thread_overrides_cannot_reclaim_a_capability(cfg, monkeypatch):
+    # Default, requester (gpt-6.2-astra) and override are three distinct models, so a leaked
+    # override or requester pick cannot pass as the default.
+    monkeypatch.setattr(cfg, "gpt_model", "gpt-6.2-sol")
+    overrides = {"model": "gpt-6-luna", "enable_web_search": False, "temperature": 0.9}
     got = cfg.get_thread_config(overrides=overrides, user_id="U_ALICE", db=_db(),
                                 channel_id="C1", channel_turn=True)
-    assert got["model"] == cfg.gpt_model
+    assert got["model"] == "gpt-6.2-sol"
     assert got["enable_web_search"] == cfg.enable_web_search
     # Non-capability overrides are untouched.
     assert got["temperature"] == 0.9
@@ -158,10 +161,10 @@ def test_differing_thread_overrides_still_produce_one_profile(cfg):
 
 
 def test_channel_settings_beat_globals(cfg):
-    db = _db({"model": "gpt-5.5", "reasoning_effort": "xhigh", "verbosity": "low"})
+    db = _db({"model": "gpt-6.2-astra", "reasoning_effort": "xhigh", "verbosity": "low"})
     got = cfg.get_thread_config(user_id="U_ALICE", db=db, channel_id="C1", channel_turn=True)
     assert (got["model"], got["reasoning_effort"], got["verbosity"]) == (
-        "gpt-5.5", "xhigh", "low")
+        "gpt-6.2-astra", "xhigh", "low")
 
 
 def test_unset_channel_columns_fall_through_to_globals(cfg):
@@ -180,11 +183,12 @@ def test_explicit_falsy_channel_value_survives(cfg):
     that falls back. `enable_web_search = 0` is the case the rule exists for — truthiness would
     read the 0 as "unset" and hand the channel back the capability it switched off.
     """
-    profile = cfg._channel_capability_profile({"model": "gpt-5.5", "enable_web_search": 0,
+    profile = cfg._channel_capability_profile({"model": "gpt-6.2-astra", "enable_web_search": 0,
                                                "reasoning_effort": None})
     assert profile["enable_web_search"] is False
-    assert profile["model"] == "gpt-5.5"
-    assert profile["reasoning_effort"] == clamp_effort("gpt-5.5", cfg.default_reasoning_effort)
+    assert profile["model"] == "gpt-6.2-astra"
+    assert profile["reasoning_effort"] == clamp_effort("gpt-6.2-astra",
+                                                       cfg.default_reasoning_effort)
 
 
 def test_globally_disabled_capability_stays_off_for_an_eager_requester(cfg, monkeypatch):
@@ -223,15 +227,23 @@ def test_effort_is_clamped_against_the_channel_model(cfg, monkeypatch):
     against that same model. Nudging would leave the resolver claiming an effort the settings
     modal already renders as "inherit"; falling back makes the two agree.
     """
-    db = _db({"model": "gpt-5.5", "reasoning_effort": "max"})
-    got = cfg.get_thread_config(user_id="U_ALICE", db=db, channel_id="C1", channel_turn=True)
-    assert got["reasoning_effort"] == clamp_effort("gpt-5.5", cfg.default_reasoning_effort)
+    # 2026-12-12: was gpt-5.5 + `max`; every selectable model now has `max`, so the off-ladder
+    # value is a token no ladder carries. The workspace runs Luna (where `none` is legal) and the
+    # channel Astra (where it is not), so the fallback is only right if the CHANNEL model clamps it.
+    monkeypatch.setattr(cfg, "gpt_model", "gpt-6-luna")
+    stored = {"model": "gpt-6.3-astra", "reasoning_effort": "turbo"}
+    profile = cfg._channel_capability_profile(stored, "C1")
+    assert profile["model"] == "gpt-6.3-astra"
+    assert profile["reasoning_effort"] == clamp_effort("gpt-6.3-astra",
+                                                       cfg.default_reasoning_effort)
 
-    # And the fallback itself is clamped, never a literal: a global default of `max` is not a
-    # thing gpt-5.5 accepts either.
-    monkeypatch.setattr(cfg, "default_reasoning_effort", "max")
-    got = cfg.get_thread_config(user_id="U_ALICE", db=db, channel_id="C2", channel_turn=True)
-    assert got["reasoning_effort"] == "xhigh"
+    # And the fallback itself is clamped, never a literal: a global default of `none` is not a
+    # thing gpt-6.3-astra accepts either.
+    monkeypatch.setattr(cfg, "default_reasoning_effort", "none")
+    assert cfg._channel_capability_profile(stored, "C2")["reasoning_effort"] == "low"
+    got = cfg.get_thread_config(user_id="U_ALICE", db=_db(stored), channel_id="C2",
+                                channel_turn=True)
+    assert got["reasoning_effort"] == "low"
 
 
 async def test_async_twin_matches_the_sync_one(cfg):

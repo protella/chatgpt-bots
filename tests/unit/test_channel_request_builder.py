@@ -535,22 +535,22 @@ class TestServiceTierAttachment:
     """
 
     def test_eligible_and_fast_and_sol_attaches(self):
-        params = build(service_tier="fast", model="gpt-5.6-sol", service_tier_eligible=True)
+        params = build(service_tier="fast", model="gpt-6.2-sol", service_tier_eligible=True)
         assert params["service_tier"] == "fast"
 
     def test_not_eligible_omits_it(self):
         """Reconsideration, background and research calls come through here without the flag."""
-        params = build(service_tier="fast", model="gpt-5.6-sol", service_tier_eligible=False)
+        params = build(service_tier="fast", model="gpt-6.2-sol", service_tier_eligible=False)
         assert "service_tier" not in params
 
     def test_the_flag_defaults_to_off(self):
         """A caller that says nothing buys nothing — the default is what protects every path
         that was never told about the fast tier."""
-        params = build(service_tier="fast", model="gpt-5.6-sol")
+        params = build(service_tier="fast", model="gpt-6.2-sol")
         assert "service_tier" not in params
 
     def test_standard_config_omits_it_even_when_eligible(self):
-        params = build(service_tier="standard", model="gpt-5.6-sol",
+        params = build(service_tier="standard", model="gpt-6.2-sol",
                        service_tier_eligible=True)
         assert "service_tier" not in params
 
@@ -562,8 +562,17 @@ class TestServiceTierAttachment:
 
     def test_the_resolved_model_decides_not_the_argument(self):
         """model=None resolves to config.gpt_model, and THAT is what has to be judged."""
-        params = build(service_tier="fast", model=None, service_tier_eligible=True)
-        assert params["model"] == "gpt-5.6-sol"
+        from unittest.mock import patch
+
+        from openai_client.base import _build_request_params
+
+        # 2026-12-12: the frozen pin (gpt-5.6-sol) left the fast tier when GPT-5 retired, so the
+        # resolved default is re-pinned here to a fast-eligible model.
+        with pinned_config("fast"), patch.object(config, "gpt_model", "gpt-6.2-sol"):
+            params = _build_request_params(model=None, input_items=[],
+                                           system_prompt=SYSTEM_PROMPT,
+                                           service_tier_eligible=True)
+        assert params["model"] == "gpt-6.2-sol"
         assert params["service_tier"] == "fast"
 
     def test_the_literal_standard_is_never_sent(self):
@@ -571,7 +580,7 @@ class TestServiceTierAttachment:
         shapes this builder may produce are `service_tier: "fast"` and no key at all."""
         for tier in ("standard", "fast"):
             for eligible in (True, False):
-                params = build(service_tier=tier, model="gpt-5.6-sol",
+                params = build(service_tier=tier, model="gpt-6.2-sol",
                                service_tier_eligible=eligible)
                 assert params.get("service_tier") in (None, "fast")
 
@@ -584,14 +593,14 @@ class TestServiceTierThroughTheCallPaths:
     @pytest.mark.parametrize("path", PATHS)
     async def test_an_eligible_path_sends_fast(self, path):
         with pinned_config("fast"):
-            captured = await drive(path, {"model": "gpt-5.6-sol",
+            captured = await drive(path, {"model": "gpt-6.2-sol",
                                           "service_tier_eligible": True})
         assert captured["service_tier"] == "fast"
 
     @pytest.mark.parametrize("path", PATHS)
     async def test_the_same_path_sends_nothing_without_the_flag(self, path):
         with pinned_config("fast"):
-            captured = await drive(path, {"model": "gpt-5.6-sol"})
+            captured = await drive(path, {"model": "gpt-6.2-sol"})
         assert "service_tier" not in captured
 
     async def test_the_reconsideration_call_never_asks_for_fast(self):
@@ -604,7 +613,7 @@ class TestServiceTierThroughTheCallPaths:
             with pytest.raises(R.ReconsiderationDecisionError):
                 await R.create_reconsideration_decision(
                     fake, input_items=[{"role": "user", "content": "still relevant?"}],
-                    model="gpt-5.6-sol")
+                    model="gpt-6.2-sol")
         assert "service_tier" not in fake.captured
 
 
@@ -626,7 +635,7 @@ class TestServiceTierEcho:
     async def test_the_served_tier_is_logged_on_every_path(self, path, served, verdict, caplog):
         with caplog.at_level("INFO", logger="tests.capturing_client"):
             with pinned_config("fast"):
-                await drive(path, {"model": "gpt-5.6-sol", "service_tier_eligible": True},
+                await drive(path, {"model": "gpt-6.2-sol", "service_tier_eligible": True},
                             served_tier=served)
         echoes = [r.getMessage() for r in caplog.records if "[service_tier]" in r.getMessage()]
         assert len(echoes) == 1, f"expected exactly one echo line, got {echoes}"
@@ -637,7 +646,7 @@ class TestServiceTierEcho:
         """Every turn on a standard deployment goes through this code. It must say nothing."""
         with caplog.at_level("INFO", logger="tests.capturing_client"):
             with pinned_config("standard"):
-                await drive(path, {"model": "gpt-5.6-sol", "service_tier_eligible": True},
+                await drive(path, {"model": "gpt-6.2-sol", "service_tier_eligible": True},
                             served_tier="default")
         assert not [r for r in caplog.records if "[service_tier]" in r.getMessage()]
 
@@ -666,11 +675,11 @@ class TestServiceTierEcho:
                     if path == "plain_stream":
                         await R.create_streaming_response(
                             fake, messages=copy.deepcopy(PLAIN_MESSAGES), stream_callback=_cb,
-                            model="gpt-5.6-sol", service_tier_eligible=True)
+                            model="gpt-6.2-sol", service_tier_eligible=True)
                     else:
                         await R.create_streaming_response_with_tools(
                             fake, messages=copy.deepcopy(TOOL_MESSAGES), tools=TOOLS,
-                            stream_callback=_cb, model="gpt-5.6-sol",
+                            stream_callback=_cb, model="gpt-6.2-sol",
                             service_tier_eligible=True)
         echoes = [r.getMessage() for r in caplog.records if "[service_tier]" in r.getMessage()]
         assert len(echoes) == 1 and "downgraded" in echoes[0]

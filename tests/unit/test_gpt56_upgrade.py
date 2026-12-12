@@ -67,7 +67,6 @@ class TestDefaults:
         # belongs at the top of it.
         assert SUPPORTED_CHAT_MODELS == [
             "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
-            "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"
         ]
 
     def test_ladders(self):
@@ -129,15 +128,16 @@ class TestModalLadders:
 # --- validate_settings clamps ---
 
 class TestValidateSettings:
-    def test_minimal_clamped_on_56(self, modal):
+    def test_minimal_clamped_on_luna(self, modal):
         validated = modal.validate_settings(
-            {"model": "gpt-5.6-sol", "reasoning_effort": "minimal"})
+            {"model": "gpt-6-luna", "reasoning_effort": "minimal"})
         assert validated["reasoning_effort"] == "none"
 
-    def test_max_clamped_on_55(self, modal):
+    def test_a_stale_gpt55_submission_saves_as_astra_keeping_max(self, modal):
+        """GPT-5 retired 2026-12-12: 5.5 saves as its successor, whose ladder has `max`."""
         validated = modal.validate_settings(
             {"model": "gpt-5.5", "reasoning_effort": "max"})
-        assert validated["reasoning_effort"] == "xhigh"
+        assert (validated["model"], validated["reasoning_effort"]) == ("gpt-6.3-astra", "max")
 
     def test_max_kept_on_56(self, modal):
         validated = modal.validate_settings(

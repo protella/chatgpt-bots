@@ -129,12 +129,13 @@ class SettingsModal(LoggerMixin):
                 current_settings = await self.db.create_default_user_preferences_async(user_id, email)
         
         # Determine which model is selected. A recognized retired id shows as its successor;
-        # any other stale/dropped model value (e.g. an old thread override) coerces to
-        # gpt-5.6-sol so the picker's initial_option is always a valid option.
+        # any other stale/dropped model value (e.g. an old thread override) coerces to the
+        # workspace default (config.gpt_model, which validate() keeps in SUPPORTED_CHAT_MODELS)
+        # so the picker's initial_option is always a valid option.
         from config import SUPPORTED_CHAT_MODELS, canonical_model
         selected_model = canonical_model(current_settings.get('model', config.gpt_model))
         if selected_model not in SUPPORTED_CHAT_MODELS:
-            selected_model = 'gpt-5.6-sol'
+            selected_model = config.gpt_model
         
         # Determine default scope if not provided
         if scope is None:
@@ -886,11 +887,12 @@ class SettingsModal(LoggerMixin):
             "accessory": accessory
         }]
 
-    def _add_gpt55_settings(self, settings: Dict, selected_model: str = 'gpt-5.6-sol') -> List[Dict]:
+    def _add_gpt55_settings(self, settings: Dict,
+                            selected_model: Optional[str] = None) -> List[Dict]:
         """Add model-specific settings blocks (reasoning ladder, temp/top_p when reasoning=none).
 
-        The 5.6 family offers the full ladder incl. `max` (verified live on all three
-        tiers); gpt-5.5 tops out at `xhigh`."""
+        The ladder comes from `config.effort_ladder` for `selected_model` (the workspace
+        default, config.gpt_model, when none is given)."""
         blocks: List[Dict[str, Any]] = []
 
         # Check if web search is enabled
@@ -901,6 +903,8 @@ class SettingsModal(LoggerMixin):
         self.log_debug(f"Settings passed to _add_gpt55_settings: enable_web_search={settings.get('enable_web_search')}, evaluated as {web_search_enabled}")
 
         from config import config, clamp_effort, effort_ladder
+        if not selected_model:
+            selected_model = config.gpt_model
         current_reasoning = settings.get('reasoning_effort', 'none')
         self.log_debug(f"Building reasoning options for {selected_model}, current: {current_reasoning}")
 
@@ -1691,10 +1695,6 @@ class SettingsModal(LoggerMixin):
             'gpt-6.2-sol': 'GPT-6.2 Sol (Complex work at lower cost)',
             'gpt-6.1-terra': 'GPT-6.1 Terra (Balanced, everyday work)',
             'gpt-6-luna': 'GPT-6 Luna (Fast and affordable)',
-            'gpt-5.6-sol': 'GPT-5.6 Sol (Complex professional work)',
-            'gpt-5.6-terra': 'GPT-5.6 Terra (Balanced, everyday work)',
-            'gpt-5.6-luna': 'GPT-5.6 Luna (Fast and affordable)',
-            'gpt-5.5': 'GPT-5.5 (Previous generation)',
         }
         return display_names.get(model, model)
     

@@ -2234,8 +2234,8 @@ class DatabaseManager(LoggerMixin):
             # Successor rename, BEFORE the dropped-model reset below: a retired model has left
             # the allowlist, and without this the reset would move its users to the workspace
             # default instead of to the same tier's successor (gpt-6-sol / gpt-6.1-sol ->
-            # gpt-6.2-sol, gpt-6-astra -> gpt-6.3-astra;
-            # config.RETIRED_MODEL_SUCCESSORS).
+            # gpt-6.2-sol, gpt-6-astra -> gpt-6.3-astra, every GPT-5 model -> its same-tier
+            # GPT-6 model; config.RETIRED_MODEL_SUCCESSORS).
             # Idempotent — once renamed, nothing matches. Efforts are left to the clamps below,
             # which run later in this same step against the new name.
             from config import RETIRED_MODEL_SUCCESSORS

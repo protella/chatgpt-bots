@@ -61,52 +61,54 @@ async def test_channel_settings_async_roundtrip(db):
 
 @pytest.fixture
 def cfg(monkeypatch):
-    monkeypatch.setenv("GPT_MODEL", "gpt-5.6-sol")
+    monkeypatch.setenv("GPT_MODEL", "gpt-6.2-sol")
     monkeypatch.setenv("DEFAULT_REASONING_EFFORT", "medium")
     return BotConfig()
 
 
 def test_channel_settings_beat_user_prefs(cfg):
-    user_prefs = {"model": "gpt-5.6-luna", "reasoning_effort": "low", "verbosity": "low"}
-    channel = {"model": "gpt-5.6-terra", "reasoning_effort": "high", "verbosity": None}
+    user_prefs = {"model": "gpt-6-luna", "reasoning_effort": "low", "verbosity": "low"}
+    channel = {"model": "gpt-6.1-terra", "reasoning_effort": "high", "verbosity": None}
     composed = cfg._compose_thread_config(user_prefs, None, channel)
-    assert composed["model"] == "gpt-5.6-terra"
+    assert composed["model"] == "gpt-6.1-terra"
     assert composed["reasoning_effort"] == "high"
     assert composed["verbosity"] == "low"  # NULL channel column → user pref survives
 
 
 def test_thread_overrides_beat_channel_settings(cfg):
-    channel = {"model": "gpt-5.6-terra", "reasoning_effort": "high"}
-    overrides = {"model": "gpt-5.5"}
+    channel = {"model": "gpt-6.1-terra", "reasoning_effort": "high"}
+    overrides = {"model": "gpt-6.2-astra"}
     composed = cfg._compose_thread_config(None, overrides, channel)
-    assert composed["model"] == "gpt-5.5"
+    assert composed["model"] == "gpt-6.2-astra"
 
 
-def test_cross_layer_effort_is_clamped_to_model(cfg):
-    # Channel pins gpt-5.5 while a user's personal effort is `max` (5.6-only):
-    # the composed config must clamp, never 400.
-    user_prefs = {"reasoning_effort": "max"}
-    channel = {"model": "gpt-5.5"}
+def test_cross_layer_effort_is_clamped_to_model(cfg, monkeypatch):
+    # Channel pins gpt-6.3-astra while a user's personal effort is `none` (not on Astra's
+    # ladder): the composed config must clamp, never 400. The workspace default is Luna, where
+    # `none` is legal, so clamping against the wrong model cannot pass.
+    monkeypatch.setattr(cfg, "gpt_model", "gpt-6-luna")
+    user_prefs = {"reasoning_effort": "none"}
+    channel = {"model": "gpt-6.3-astra"}
     composed = cfg._compose_thread_config(user_prefs, None, channel)
-    assert composed["model"] == "gpt-5.5"
-    assert composed["reasoning_effort"] == "xhigh"
+    assert composed["model"] == "gpt-6.3-astra"
+    assert composed["reasoning_effort"] == "low"
 
 
 def test_no_channel_settings_is_a_noop(cfg):
-    baseline = cfg._compose_thread_config({"model": "gpt-5.6-luna"}, None, None)
-    assert baseline["model"] == "gpt-5.6-luna"
+    baseline = cfg._compose_thread_config({"model": "gpt-6-luna"}, None, None)
+    assert baseline["model"] == "gpt-6-luna"
     assert cfg._map_channel_settings(None) == {}
     # Participation-only rows contribute nothing to generation config
     assert cfg._map_channel_settings({"participation_level": "active", "model": None}) == {}
 
 
 def test_get_thread_config_fetches_channel_row(cfg, db):
-    db.set_channel_settings("C9", model="gpt-5.6-terra")
+    db.set_channel_settings("C9", model="gpt-6.1-terra")
     composed = cfg.get_thread_config(user_id=None, db=db, channel_id="C9")
-    assert composed["model"] == "gpt-5.6-terra"
+    assert composed["model"] == "gpt-6.1-terra"
     # And a DM/unknown channel falls back to defaults
     composed = cfg.get_thread_config(user_id=None, db=db, channel_id="D_NOPE")
-    assert composed["model"] == "gpt-5.6-sol"
+    assert composed["model"] == "gpt-6.2-sol"
 
 
 # ---------------- modal ----------------
@@ -115,13 +117,13 @@ def test_channel_modal_offers_shared_selects_and_personal_button():
     from slack_client.settings_modal import SettingsModal
     modal = SettingsModal.__new__(SettingsModal)  # builder needs no db
     view = modal.build_channel_settings_modal(
-        "C1", {"model": "gpt-5.5", "reasoning_effort": "high", "verbosity": None},
+        "C1", {"model": "gpt-6.2-astra", "reasoning_effort": "high", "verbosity": None},
         "tag_only",
     )
     by_block = {b.get("block_id"): b for b in view["blocks"] if b.get("block_id")}
 
     model_el = by_block["channel_model_block"]["element"]
-    assert model_el["initial_option"]["value"] == "gpt-5.5"
+    assert model_el["initial_option"]["value"] == "gpt-6.2-astra"
     assert {o["value"] for o in model_el["options"]} == {"inherit", *SUPPORTED_CHAT_MODELS}
 
     assert by_block["channel_effort_block"]["element"]["initial_option"]["value"] == "high"
@@ -133,9 +135,9 @@ def test_channel_modal_offers_shared_selects_and_personal_button():
     assert header["accessory"]["action_id"] == "open_user_settings_push"
     assert "personal_settings_link_block" not in by_block  # bottom button removed
 
-    # gpt-5.5 selected → its ladder (no `max`); model select dispatches rebuilds
+    # gpt-6.2-astra selected → its ladder (no `none`); model select dispatches rebuilds
     effort_opts = {o["value"] for o in by_block["channel_effort_block"]["element"]["options"]}
-    assert "max" not in effort_opts and "xhigh" in effort_opts
+    assert "none" not in effort_opts and "max" in effort_opts
     assert by_block["channel_model_block"].get("dispatch_action") is True
 
 
@@ -172,11 +174,12 @@ def test_channel_modal_full_ladder_on_56_and_inherit(monkeypatch):
 
 
 def test_channel_modal_stored_max_survives_model_swap_as_inherit():
-    # Stored effort 'max' with the model switched to gpt-5.5: max isn't in the
-    # 5.5 ladder, so the select falls back to inherit instead of crashing.
+    # A stored effort off the model's ladder (was `max` on gpt-5.5 until GPT-5 retired,
+    # 2026-12-12; every selectable model has `max` now) falls back to inherit instead of
+    # crashing.
     from slack_client.settings_modal import SettingsModal
     modal = SettingsModal.__new__(SettingsModal)
     view = modal.build_channel_settings_modal(
-        "C1", {"model": "gpt-5.5", "reasoning_effort": "max"}, "tag_only")
+        "C1", {"model": "gpt-6.3-astra", "reasoning_effort": "turbo"}, "tag_only")
     by_block = {b.get("block_id"): b for b in view["blocks"] if b.get("block_id")}
     assert by_block["channel_effort_block"]["element"]["initial_option"]["value"] == "inherit"
