@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.5.5] - 2026-12-14
+
+### 🔧 Changed
+
+- **Dependencies:** pypdf 7.3.1 (security: caps the work a malformed PDF can force), slack-sdk
+  3.51.0, slack-bolt 1.31.1, pytest-env 1.11.0.
+
 ## [3.5.4] - 2026-12-12
 
 ### 🗑️ Removed
