@@ -783,7 +783,7 @@ def _request_includes(function_call_sink: Optional[List[Dict[str, Any]]],
                       search_sources: bool = False) -> Optional[List[str]]:
     """The `include` list for one Responses request, or None when it would be empty.
 
-    Two independent asks, each gated on the sink that consumes it:
+    Independent asks, each gated on the sink that consumes it:
       * `reasoning.encrypted_content` — a stateless tool loop (store=False) must round-trip
         reasoning items between rounds, so the function-call sink implies it.
       * `web_search_call.results` — the ~200-word passages the model actually read, asked
@@ -792,21 +792,27 @@ def _request_includes(function_call_sink: Optional[List[Dict[str, Any]]],
         round's input (see `_capture_hosted_carry`): a round with no reasoning item otherwise
         leaves the next one no record of what its searches found. Asking for it without the
         tool is a wasted parameter.
+      * `code_interpreter_call.outputs` — what the sandbox printed, asked for when a
+        code-interpreter tool is on a tool-loop round. The loop replays the round's sandbox
+        calls whole (see `_capture_code_interpreter_call`); result memory never reads them, so
+        its sink alone does not ask.
 
     Returning None when nothing applies keeps the request byte-identical to before this
     existed for every call that neither loops tools nor searches."""
     includes: List[str] = []
     if function_call_sink is not None:
         includes.append("reasoning.encrypted_content")
-    searches = any(isinstance(t, str) and t.startswith("web_search") for t in (
-        (tool.get("type") if isinstance(tool, dict) else getattr(tool, "type", None))
-        for tool in tools or []))
+    tool_types = [tool.get("type") if isinstance(tool, dict) else getattr(tool, "type", None)
+                  for tool in tools or []]
+    searches = any(isinstance(t, str) and t.startswith("web_search") for t in tool_types)
     if searches and (mcp_results_sink is not None or function_call_sink is not None):
         includes.append("web_search_call.results")
     # Agent surfaces (plan step cards): each search's own sources, for its result line. Asked
     # for only by a caller showing step cards, so every other request is unchanged.
     if searches and search_sources:
         includes.append("web_search_call.action.sources")
+    if function_call_sink is not None and "code_interpreter" in tool_types:
+        includes.append("code_interpreter_call.outputs")
     return includes or None
 
 
@@ -827,9 +833,9 @@ def _web_search_evidence(item: Any) -> Optional[str]:
 def _capture_hosted_carry(hosted_carry_sink: Optional[List[str]], item: Any) -> None:
     """Collect one round's hosted-tool findings for the tool loop to carry into the next round.
 
-    The stateless loop (store=False) replays only reasoning items and local call pairs, so a
-    hosted `web_search_call` / `mcp_call` and what it returned vanish from the next round's
-    input — and on a round with no reasoning item nothing else records them either (prod: a
+    The stateless loop (store=False) replays only reasoning items, sandbox calls and local call
+    pairs, so a hosted `web_search_call` / `mcp_call` and what it returned vanish from the next
+    round's input — and on a round with no reasoning item nothing else records them either (prod: a
     research job re-ran its searches for 161 rounds). Independent of result memory on purpose:
     `mcp_results_sink` is the caller's persisted provenance and must keep receiving exactly what
     it always has, while this sink is round-local and never persisted. Same text the result
@@ -855,6 +861,23 @@ def _capture_hosted_carry(hosted_carry_sink: Optional[List[str]], item: Any) -> 
     except Exception:
         # Carry capture must never interfere with response processing
         pass
+
+
+def _capture_code_interpreter_call(function_call_sink: Optional[List[Dict[str, Any]]],
+                                   item: Any) -> None:
+    """Hand one finished `code_interpreter_call` to the tool loop, to be replayed as it came.
+
+    The loop is stateless (store=False): without the item itself the next round has no record
+    that any code ran, and a build job starts over. Whatever the item's status — a failed run
+    is something the next round needs to know about too. An item with no `id` is skipped, and a
+    null `code` goes back as "": the API answers either with a 400 on input, though it can
+    return a call cut short with no code. No-ops when the sink is None."""
+    if function_call_sink is None or not getattr(item, "id", None):
+        return
+    replay = item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else None
+    if replay is not None:
+        replay.setdefault("code", "")
+    function_call_sink.append({"type": "code_interpreter_call", "item": replay})
 
 
 def _capture_web_search(mcp_results_sink: Optional[List[Dict[str, Any]]], item: Any) -> None:
@@ -1129,7 +1152,8 @@ async def create_text_response_with_tools(
         verbosity: Output verbosity for GPT-5 reasoning models
         store: Whether to store the response
         function_call_sink: Optional list; completed local function_call items
-            ({"call_id","name","arguments"}) are appended for the tool loop
+            ({"call_id","name","arguments"}) are appended for the tool loop, along with the
+            reasoning and code_interpreter_call items it replays (as {"type","item"})
         tool_choice: Optional tool_choice override (e.g. "none" when the loop caps out)
         hosted_carry_sink: Optional list; the tool loop's round-local record of what this
             round's hosted tools found (see `_capture_hosted_carry`)
@@ -1152,8 +1176,8 @@ async def create_text_response_with_tools(
         tools=tools,
         tool_choice=tool_choice,
         # Stateless tool loop: reasoning items must round-trip between rounds, which
-        # requires their encrypted content when store=False. Web-search passages ride the
-        # same parameter for result memory and the loop's round carry — see _request_includes.
+        # requires their encrypted content when store=False. Web-search passages and sandbox
+        # outputs ride the same parameter — see _request_includes.
         include=_request_includes(function_call_sink, mcp_results_sink, tools),
         prompt_cache_key=prompt_cache_key,
         prompt_cache_options=prompt_cache_options,
@@ -1228,6 +1252,7 @@ async def create_text_response_with_tools(
                     # call must not be read as a wedged container.
                     _note_container(artifacts_sink, item,
                                     response_finished=_response_finished_cleanly(response))
+                    _capture_code_interpreter_call(function_call_sink, item)
                 elif item_type == "function_call" and function_call_sink is not None:
                     # Local function call — collected for the tool loop, not part of the text
                     function_call_sink.append({
@@ -1663,7 +1688,8 @@ async def create_streaming_response_with_tools(
         store: Whether to store the response
         tool_callback: Optional callback for tool events (event_type, status)
         function_call_sink: Optional list; completed local function_call items are
-            appended for the tool loop. When the round contains function calls, its
+            appended for the tool loop, along with the reasoning and code_interpreter_call
+            items it replays (as {"type","item"}). When the round contains function calls, its
             text deltas are suppressed (they're pre-tool preamble, not the answer)
             and the completion flush (stream_callback(None)) is skipped so the loop
             can run another round.
@@ -1715,8 +1741,8 @@ async def create_streaming_response_with_tools(
         tool_choice=tool_choice,
         parallel_tool_calls=True,
         # Stateless tool loop: reasoning items must round-trip between rounds, which
-        # requires their encrypted content when store=False. Web-search passages ride the
-        # same parameter for result memory and the loop's round carry — see _request_includes.
+        # requires their encrypted content when store=False. Web-search passages and sandbox
+        # outputs ride the same parameter — see _request_includes.
         include=_request_includes(function_call_sink, mcp_results_sink, tools,
                                   search_sources=include_search_sources),
         prompt_cache_key=prompt_cache_key,
@@ -2090,6 +2116,7 @@ async def create_streaming_response_with_tools(
                             # surfaces artifacts, since we tell the model never to write the
                             # `sandbox:` links that would produce a citation.
                             _note_container(artifacts_sink, item)
+                            _capture_code_interpreter_call(function_call_sink, item)
                             # The code the sandbox actually ran, for the observer. Consumers
                             # log it at DEBUG only — it is job content, not telemetry.
                             await _emit_tool_event({
@@ -3141,8 +3168,8 @@ async def _create_text_response_with_tools_with_timeout(
         tools=tools,
         tool_choice=tool_choice,
         # Stateless tool loop: reasoning items must round-trip between rounds, which
-        # requires their encrypted content when store=False. Web-search passages ride the
-        # same parameter for result memory and the loop's round carry — see _request_includes.
+        # requires their encrypted content when store=False. Web-search passages and sandbox
+        # outputs ride the same parameter — see _request_includes.
         include=_request_includes(function_call_sink, mcp_results_sink, tools),
         prompt_cache_key=prompt_cache_key,
         prompt_cache_options=prompt_cache_options,
@@ -3220,6 +3247,7 @@ async def _create_text_response_with_tools_with_timeout(
                     # call must not be read as a wedged container.
                     _note_container(artifacts_sink, item,
                                     response_finished=_response_finished_cleanly(response))
+                    _capture_code_interpreter_call(function_call_sink, item)
                 elif item_type == "function_call" and function_call_sink is not None:
                     # Local function call — collected for the tool loop, not part of the text
                     function_call_sink.append({

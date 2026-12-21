@@ -15,7 +15,13 @@ from types import SimpleNamespace
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from openai_client.api.responses import _capture_web_search, _request_includes
+from openai.types.responses import ResponseCodeInterpreterToolCall
+
+from openai_client.api.responses import (
+    _capture_code_interpreter_call,
+    _capture_web_search,
+    _request_includes,
+)
 
 from message_processor.client_contract import Message
 from config import config
@@ -635,14 +641,15 @@ def test_request_includes_asks_for_passages_on_a_tool_loop_round_without_result_
     # web-search tool are enough to ask for them, result memory or not.
     assert _request_includes([], None, [_WEB_TOOL]) == [
         "reasoning.encrypted_content", "web_search_call.results"]
-    # Unchanged otherwise: no web-search tool, no passages.
+    # No web-search tool, no passages.
     assert _request_includes([], None, [{"type": "code_interpreter"}]) == [
-        "reasoning.encrypted_content"]
+        "reasoning.encrypted_content", "code_interpreter_call.outputs"]
 
 
 def test_request_includes_asks_for_both_when_web_search_is_on_the_request():
     assert _request_includes([], [], [{"type": "code_interpreter"}, _WEB_TOOL]) == [
-        "reasoning.encrypted_content", "web_search_call.results"]
+        "reasoning.encrypted_content", "web_search_call.results",
+        "code_interpreter_call.outputs"]
     # Tools arrive as objects on some paths, and the type is a prefix, not an exact match.
     assert _request_includes(None, [], [SimpleNamespace(type="web_search_preview")]) == [
         "web_search_call.results"]
@@ -650,5 +657,28 @@ def test_request_includes_asks_for_both_when_web_search_is_on_the_request():
 
 def test_request_includes_skips_results_when_no_web_search_tool_is_sent():
     assert _request_includes([], [], [{"type": "code_interpreter"}]) == [
-        "reasoning.encrypted_content"]
+        "reasoning.encrypted_content", "code_interpreter_call.outputs"]
     assert _request_includes([], [], None) == ["reasoning.encrypted_content"]
+
+
+@pytest.mark.parametrize("ci_tool", [{"type": "code_interpreter"},
+                                     SimpleNamespace(type="code_interpreter")])
+def test_sandbox_outputs_are_requested_only_on_a_tool_loop_round(ci_tool):
+    # The tool loop is what replays them; result memory never reads them.
+    assert _request_includes([], None, [ci_tool]) == [
+        "reasoning.encrypted_content", "code_interpreter_call.outputs"]
+    assert _request_includes(None, None, [ci_tool]) is None
+    assert _request_includes(None, [], [ci_tool]) is None
+    assert _request_includes(None, [], [ci_tool, _WEB_TOOL]) == ["web_search_call.results"]
+
+
+def test_a_cut_short_sandbox_call_replays_in_a_shape_the_api_accepts():
+    # Probed live 2026-12-21: input with no `id`, or with `code` missing or null, is a 400.
+    call = {"type": "code_interpreter_call", "id": "ci_1", "container_id": "cntr_1",
+            "status": "incomplete", "code": None, "outputs": None}
+    sink = []
+    _capture_code_interpreter_call(sink, ResponseCodeInterpreterToolCall.model_validate(call))
+    _capture_code_interpreter_call(sink, SimpleNamespace(id=None))
+    assert [e["item"] for e in sink] == [
+        {"type": "code_interpreter_call", "id": "ci_1", "container_id": "cntr_1",
+         "status": "incomplete", "code": ""}]

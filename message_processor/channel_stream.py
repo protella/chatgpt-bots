@@ -1776,7 +1776,7 @@ def _web(client: Any, name: str) -> Optional[Callable[..., Any]]:
 
 def _normalize_page(client: Any, raw: Iterable[Dict[str, Any]], *, channel_id: str,
                     team_id: str, origin: str, floor_ts: str, floor_inclusive: bool,
-                    high: str) -> List[NormalizedMessage]:
+                    high: str, own_past_high: bool = False) -> List[NormalizedMessage]:
     """Normalize a page and apply the LOCAL window predicate.
 
     Slack's own boundary semantics are not trusted here: we fetch inclusive=true and decide
@@ -1787,6 +1787,8 @@ def _normalize_page(client: Any, raw: Iterable[Dict[str, Any]], *, channel_id: s
     message and is skipped. A payload it cannot place in time is a different thing entirely: the
     window predicate has no answer for it, so the turn fails closed rather than render a stream
     with a hole in it that nobody can see.
+
+    `own_past_high` lifts the upper bound for OUR OWN messages only (the origin fetch).
     """
     out: List[NormalizedMessage] = []
     for payload in raw:
@@ -1798,7 +1800,8 @@ def _normalize_page(client: Any, raw: Iterable[Dict[str, Any]], *, channel_id: s
                 f"{channel_id} {origin} page carries an unusable timestamp: {e}") from e
         if message is None:
             continue
-        if not in_window(message.ts, floor_ts, floor_inclusive, high):
+        ceiling = message.ts if own_past_high and message.sender_type == "self" else high
+        if not in_window(message.ts, floor_ts, floor_inclusive, ceiling):
             continue
         out.append(message)
     return out
@@ -2096,6 +2099,11 @@ async def fetch_origin_thread(client: Any, channel_id: str, origin_root_ts: Opti
     `conversations.replies`. A reply-triggered turn whose established thread comes back empty
     FAILS, because silently replacing a real thread with one message is the corruption OWNER-2
     forbids.
+
+    OUR OWN MESSAGES ARE NOT BOUNDED BY H here; everyone else's are. Our posts never advance the
+    admission watermark, so a catch-up for a message that arrived just before our reply pins H
+    below that reply — and a turn that cannot see the answer it just gave posts it again. So Slack
+    is asked for the whole thread and H is applied locally.
     """
     if not origin_root_ts:
         return OriginFetch(origin_root_ts=None, messages=(), pages=0, empty_fallback=False,
@@ -2107,7 +2115,7 @@ async def fetch_origin_thread(client: Any, channel_id: str, origin_root_ts: Opti
 
     top_level = str(origin_root_ts) == str(trigger_ts or "")
     try:
-        raw = await page_messages(method, channel_id=channel_id, latest=h, inclusive=True,
+        raw = await page_messages(method, channel_id=channel_id,
                                   budget=budget, label="origin thread",
                                   extra_params={"ts": str(origin_root_ts)})
     except Exception as e:  # noqa: BLE001 — re-raised as the NAMED failure below
@@ -2131,7 +2139,7 @@ async def fetch_origin_thread(client: Any, channel_id: str, origin_root_ts: Opti
     messages = _dedup(_normalize_page(client, raw, channel_id=channel_id,
                                       team_id=getattr(client, "self_team_id", "") or "",
                                       origin=ORIGIN_REPLIES, floor_ts="0",
-                                      floor_inclusive=True, high=h))
+                                      floor_inclusive=True, high=h, own_past_high=True))
     if not messages:
         if top_level:
             return OriginFetch(origin_root_ts=str(origin_root_ts), messages=(),

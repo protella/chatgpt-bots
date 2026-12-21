@@ -27,7 +27,8 @@ _request_log = setup_logger(name="slack_bot.request_builder")
 
 # What a channel-layout request may carry. Typed items are the tool loop's own round-trip
 # records; the content parts are the only ones the Responses API accepts inside a role message.
-_CHANNEL_TYPED_ITEMS = ("function_call", "function_call_output", "reasoning")
+_CHANNEL_TYPED_ITEMS = ("function_call", "function_call_output", "reasoning",
+                        "code_interpreter_call")
 
 # The keys each content part may keep, from the SDK's own param types
 # (openai.types.responses.response_input_{text,image,file}_param). Our part dicts do double duty

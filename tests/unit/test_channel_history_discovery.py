@@ -728,9 +728,9 @@ def _pages(*batches):
 
 
 async def test_the_origin_thread_is_paged_to_completion(client):
-    """T19. Three pages, all present, and the request carries `ts=<root>`, `latest=H`,
-    `inclusive=True` and NO `oldest` — the origin is never floored, because a thread is complete
-    or it is not answered from at all."""
+    """T19. Three pages, all present, and the request carries `ts=<root>`, NO `oldest` — the
+    origin is never floored, because a thread is complete or it is not answered from at all —
+    and NO `latest`: H is applied locally, so our own newer replies survive it."""
     method = _pages([raw(ORIGIN, text="root")],
                     [raw("1699500100.000000", text="mid", root=ORIGIN)],
                     [raw("1699500200.000000", text="last", root=ORIGIN)])
@@ -742,8 +742,38 @@ async def test_the_origin_thread_is_paged_to_completion(client):
     assert [m.ts for m in fetch.messages] == [ORIGIN, "1699500100.000000",
                                               "1699500200.000000"]
     assert method.calls[0]["ts"] == ORIGIN
-    assert method.calls[0]["latest"] == H and method.calls[0]["inclusive"] is True
+    assert "latest" not in method.calls[0]
     assert "oldest" not in method.calls[0], "an origin fetch is NEVER floored"
+
+
+@pytest.mark.parametrize("state", ["finalized", "in_flight"])
+async def test_the_origin_keeps_our_own_reply_newer_than_h(client, state):
+    """A catch-up's trigger arrived just before our reply landed, so H pins below that reply. It
+    renders anyway — a turn that cannot see the answer it just gave posts it again — but only
+    with a finalized receipt, and nobody else's message past H comes in with it."""
+    trigger, other, reply = "1700005000.000100", "1700005000.000200", "1700005000.000300"
+    client.app.client.conversations_replies = _pages([
+        raw(ORIGIN, text="root"),
+        raw(trigger, text="and the budget?", root=ORIGIN),
+        raw(other, text="unrelated aside", user="U2", root=ORIGIN),
+        raw(reply, text="the answer we just gave", user="U_BOT", bot_id="B_BOT", root=ORIGIN)])
+    db = _db(receipts=[{"message_ts": reply, "state": state, "turn_id": "t",
+                        "thread_root_ts": ORIGIN, "receipt_class": "assistant_reply"}])
+
+    stream = await _stream(client=client, db=db, team_id=TEAM, channel_id=CH, h=trigger,
+                           origin_root_ts=ORIGIN, trigger_ts=trigger)
+
+    # Fetched whatever its receipt says; only the RENDER waits for a finalized one.
+    fetched = [m.ts for m in stream.pinned.origin_snapshot]
+    assert reply in fetched and other not in fetched
+    rendered = [(item.role, item.metadata["ts"]) for item in stream.origin_items]
+    foreign = [("user", ORIGIN), ("user", trigger)]
+    if state == "finalized":
+        assert rendered == [*foreign, ("assistant", reply)]
+        assert "the answer we just gave" in stream.origin_items[-1].content
+    else:
+        assert rendered == foreign
+    assert stream.pinned.H == trigger
 
 
 async def test_origin_failures_are_named_not_string_matched(client):

@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.5.6] - 2026-12-21
+
+### 🐛 Fixed
+
+- **Background build jobs no longer start over.** A job forgot the code it had already run each
+  time it updated its checklist, and rebuilt everything from scratch. Each step now sees the
+  earlier code, printed output and images.
+- **No more double answers in channels.** A message that arrived just before the bot's reply
+  could get a second, near-identical answer. The bot now sees its own reply first.
+
+### 🔧 Changed
+
+- **Dependencies:** openai 3.74.1, slack-sdk 3.53.0, slack-bolt 1.31.2, pypdf 7.4.2, croniter
+  8.0.1, types-croniter 8.0.0.20261217, pytest-env 1.11.2.
+
 ## [3.5.5] - 2026-12-14
 
 ### 🔧 Changed

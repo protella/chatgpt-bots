@@ -504,6 +504,11 @@ class TurnRuntime:
     # A global or a contextvar would attach itself to whatever coroutine happened to be
     # running, which for a bot answering several conversations at once is the wrong turn.
     send_lease: Any = field(default=None, repr=False)
+    # Resolved by main.py's outer finally once this turn's effects and receipts have settled. A
+    # channel catch-up waits on the PRIOR turn's, or it would build its stream while that reply's
+    # receipt is still in_flight. A turn may never await its OWN: it resolves only after its
+    # process_message has returned. None for a caller that does not go through main.py.
+    settled: Optional["asyncio.Future[None]"] = field(default=None, repr=False)
     # How the stale guard protected this turn, recorded by the streaming handler when it binds
     # rather than re-derived at telemetry time. "buffered" — every word was held locally and one
     # guarded send made at the end, so the check spans the whole model call. "start_only" — the

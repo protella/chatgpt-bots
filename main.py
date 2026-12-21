@@ -1298,6 +1298,9 @@ class ChatBotV2:
             # …and the lease its turn, which a newer same-sender turn reads before preempting
             # this one (early stand-down: never a turn that already put something in the room).
             lease.turn = turn
+            # What a queued catch-up waits on before it pins H (resolved in the outer finally
+            # below, on every ending).
+            turn.settled = asyncio.get_running_loop().create_future()
             # ...and its receipt ledger, opened here so the FIRST thing this turn can post is
             # already covered. Settled in the outer finally below, under a shield.
             turn.bind_receipts(client, message)
@@ -2003,7 +2006,14 @@ class ChatBotV2:
                 # could take a lease and post AFTER settlement. The unit is not something a
                 # cancellation may interleave with; it is the thing that makes the cancellation
                 # safe.
-                await _await_finalizer(asyncio.ensure_future(_finalize_turn_effects(turn)))
+                try:
+                    await _await_finalizer(asyncio.ensure_future(_finalize_turn_effects(turn)))
+                finally:
+                    # Whatever ended the turn or its settlement: a catch-up left waiting on this
+                    # is a queued message nobody ever answers.
+                    settled = turn.settled if turn is not None else None
+                    if settled is not None and not settled.done():
+                        settled.set_result(None)
                 # Channel memory reads what the room actually SAW — the COMMITTED destination
                 # records — and is therefore scheduled from HERE, after every commit point by
                 # construction. A silent turn, a suppressed one, and one that died mid-stream all

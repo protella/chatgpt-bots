@@ -285,7 +285,10 @@ async def compact_origin(*, openai_client: Any, db: Any, stream: ChannelStream,
     summary = pinned.origin_summary
     root_key = parse_ts(root_ts)
     after = parse_ts(summary.boundary_ts) if summary is not None else root_key
-    candidates = [m for m in eligible if m.ts != root_ts and parse_ts(m.ts) > after]
+    # At or below H: our own replies in the origin can be newer, and `judge_row` refuses a
+    # boundary past H — the whole summary would be thrown away.
+    high = parse_ts(pinned.H)
+    candidates = [m for m in eligible if m.ts != root_ts and after < parse_ts(m.ts) <= high]
     if not candidates or candidates[0].ts in pinned.protected_ts:
         return CompactionResult(OUTCOME_IRREDUCIBLE)
 

@@ -280,6 +280,9 @@ class TestChannelLayout:
             {"type": "function_call", "call_id": "c1", "name": "n", "arguments": "{}"},
             {"type": "function_call_output", "call_id": "c1", "output": "ok"},
             {"type": "reasoning", "id": "rs_1", "encrypted_content": "enc"},
+            {"type": "code_interpreter_call", "id": "ci_1", "container_id": "cntr_1",
+             "status": "completed", "code": "print(1)",
+             "outputs": [{"type": "logs", "logs": "1\n"}]},
         ]
         params = build(layout="channel", input_items=copy.deepcopy(items))
         assert params["input"] == items

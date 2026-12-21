@@ -27,7 +27,9 @@ authority, no spawned thread-sessions.
   (top-level and all threads), globally sorted by Slack `ts`, thread membership as labels.
 - **H (high-watermark)**: the admission watermark — the newest admitted event ts at turn
   admission (thread-lock acquire + queue drain); never refreshed mid-turn. Fetched messages with
-  `ts > H` are excluded from the render.
+  `ts > H` are excluded from the render. One exception: in the origin thread our own finalized
+  posts render even when newer than H, because they never advance the watermark and a turn must
+  see the answer it just gave.
 - **Pinned tuple**: everything rendering is a pure function of:
   `(team_id, channel_id, snapshot_id, H, normalized-fetch snapshot, sidecar versions, name-map
   snapshot, channel-config/tool-schema version, model/request-capability profile, serializer
@@ -153,7 +155,8 @@ settings live — approval assumed this is included; it is in scope, not a follo
   inclusive=false`; `latest=H, inclusive=true`); parents' `latest_reply`/`reply_count` are
   positive hints only; fetch `conversations.replies` for every root the pages or the index says
   has post-boundary replies — **every replies fetch is likewise capped at `latest=H,
-  inclusive=true`**. Pre-boundary roots with newer replies come from the index —
+  inclusive=true`**, except the origin thread's, which applies H locally (§1). Pre-boundary
+  roots with newer replies come from the index —
   `history(oldest=boundary)` can never surface them (the parent keeps its original ts).
 - Pagination: follow cursors + `has_more`; any incomplete page ⇒ `HistoryFetchError`, turn fails
   closed — a partial stream is never returned as complete. Pages ≤200; bounded reply-fetch

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from openai.types.responses import ResponseCodeInterpreterToolCall
 
 from config import config
 from message_processor.tool_registry import ToolContext, ToolRegistry, serialize_tool_result
@@ -2298,8 +2299,8 @@ async def _run_hosted(client, streaming):
 @pytest.mark.asyncio
 class TestHostedFindingsCarryBetweenRounds:
     """Prod, 2026-10-23: a research job ran 161 rounds and 400+ searches for a short blurb. The
-    stateless loop replays reasoning items and local call pairs only, so on a round with no
-    reasoning item nothing told the next round what its searches had found."""
+    stateless loop does not replay hosted searches, so on a round with no reasoning item nothing
+    told the next round what its searches had found."""
 
     @pytest.mark.parametrize("streaming", [False, True])
     async def test_a_rounds_passages_reach_the_next_request(self, streaming):
@@ -2339,6 +2340,52 @@ class TestHostedFindingsCarryBetweenRounds:
         sent = client.requests[1]["input"]
         assert sent[-1]["role"] == "user"
         assert "- acmedata/get_trends: Menu mentions up 12%." in sent[-1]["content"][0]["text"]
+
+
+@pytest.mark.asyncio
+class TestSandboxCallsReplayBetweenRounds:
+    """Prod, 2026-12-21: a build job restarted from scratch after every status-card update. Its
+    sandbox calls were missing from the next request, so nothing said any code had run."""
+
+    @pytest.mark.parametrize("layout", ["legacy", "channel"])
+    @pytest.mark.parametrize("streaming", [False, True])
+    async def test_a_rounds_sandbox_call_reaches_the_next_request_whole(self, streaming, layout):
+        sandbox = {"type": "code_interpreter_call", "id": "ci_1", "container_id": "cntr_1",
+                   "status": "completed", "code": "render('scene_1')",
+                   "outputs": [{"type": "logs", "logs": "scene_1 rendered"},
+                               {"type": "image", "url": "data:image/png;base64,AA"}]}
+        client = _HostedRoundsSelf([
+            [ResponseCodeInterpreterToolCall.model_validate(sandbox), _fc("c1")],
+            [_fc("c2")],
+            [],
+        ])
+        dispatched = []
+
+        async def _spy(ctx, args):
+            dispatched.append(args)
+            return {"ok": True}
+
+        kwargs = dict(messages=[{"role": "user", "content": "hi"}],
+                      tools=[{"type": "code_interpreter", "container": {"type": "auto"}}],
+                      registry=_registry_with(executor=_spy), tool_context=ToolContext(),
+                      free_tools=["echo"], layout=layout)
+        if streaming:
+            await tool_loop.create_streaming_response_with_tool_loop(
+                client, stream_callback=lambda c: None, **kwargs)
+        else:
+            await tool_loop.create_text_response_with_tool_loop(client, **kwargs)
+
+        assert "code_interpreter_call.outputs" in client.requests[0]["include"]
+        second, third = client.requests[1]["input"], client.requests[2]["input"]
+        assert second[1] == sandbox
+        assert [m.get("type") for m in second[1:]] == [
+            "code_interpreter_call", "function_call", "function_call_output"]
+        assert second[2]["call_id"] == second[3]["call_id"] == "c1"
+        assert dispatched == [{"x": 1}, {"x": 1}]           # c1 and c2, never the sandbox call
+        assert len(client.requests) == 3
+        assert [m.get("type") for m in third[1:]] == [
+            "code_interpreter_call", "function_call", "function_call_output",
+            "function_call", "function_call_output"]
 
 
 @pytest.mark.asyncio

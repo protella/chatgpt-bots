@@ -1204,6 +1204,85 @@ async def test_the_catch_up_turn_is_admitted_after_the_finished_turn_releases_th
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["reply", "error", "cancelled"])
+async def test_a_channel_catch_up_is_admitted_at_once_but_reads_the_room_after_settlement(
+        manager, dm_env, ending):
+    """The lock frees before the finished turn's reply is posted and its receipt finalized. The
+    catch-up takes the lock right away, so nothing overtakes it, but pins H and builds its stream
+    only once that turn has settled — otherwise it cannot see the reply and answers again. Both
+    turns run through main.py's real handle_message, and every ending has to let it through."""
+    import asyncio
+
+    from main import ChatBotV2
+    from message_processor import outbound_receipts
+    from slack_client import admission_watermark
+
+    order: list = []
+    settling, may_settle, caught_up = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def _reply(message):
+        if message.metadata["ts"] == "112.0":
+            caught_up.set()
+            return
+        # Someone else's follow-up lands while this turn holds the lock: it queues.
+        await bot.handle_message(_scoped("112.0", thread="111.0", sender="U2"), client)
+        if ending == "error":
+            raise RuntimeError("boom")
+        if ending == "cancelled":
+            turn.cancel()
+            await asyncio.Event().wait()
+
+    async def _settle_ledger(ledger, turn=None):
+        if turn.send_lease.ceiling_ts == "111.0":
+            settling.set()
+            await may_settle.wait()
+            order.append("settled")
+
+    async def _build_stream(message, *a, **k):
+        if message.metadata["ts"] == "112.0":
+            order.append("stream")
+
+    proc, client, _ = _burst_proc(manager, _reply)
+    proc._build_channel_turn_stream = _build_stream
+    proc._admit_channel_request = AsyncMock()
+    for name in ("send_thinking_indicator", "delete_message", "update_message", "send_message",
+                 "handle_error", "clear_assistant_status"):
+        setattr(client, name, AsyncMock(return_value=None))
+    bot = ChatBotV2(platform="slack")
+    bot.processor = proc
+    client.message_handler = bot.handle_message
+    begin_turn, pin = bot.watermarks.begin_turn, admission_watermark.pin
+
+    def _begin_turn(message):
+        if message.metadata.get("queue_drained"):
+            order.append("admitted")
+        return begin_turn(message)
+
+    def _pin(channel_id, ts):
+        if ts == "112.0":
+            order.append("pin")
+        return pin(channel_id, ts)
+
+    with patch.object(outbound_receipts, "settle_ledger", _settle_ledger), \
+         patch.object(bot.watermarks, "begin_turn", _begin_turn), \
+         patch.object(admission_watermark, "pin", _pin):
+        turn = asyncio.ensure_future(bot.handle_message(_scoped("111.0"), client))
+        # Bounded: a wait that never ends must fail this test, not hang the suite.
+        await asyncio.wait_for(settling.wait(), timeout=5)
+        for _ in range(50):
+            await asyncio.sleep(0)
+        assert order == ["admitted"]
+        assert manager.is_thread_processing("111.0", "C123"), "the catch-up holds the lock"
+
+        may_settle.set()
+        await asyncio.wait_for(caught_up.wait(), timeout=5)
+        await asyncio.gather(turn, *proc._background_tasks, return_exceptions=True)
+
+    assert order == ["admitted", "settled", "pin", "stream"]
+    assert turn.cancelled() is (ending == "cancelled")
+
+
+@pytest.mark.asyncio
 async def test_a_message_arriving_as_the_turn_ends_with_nothing_queued_is_still_answered(
         manager, dm_env):
     """The drain found nothing queued, so no catch-up exists. A message already runnable at that

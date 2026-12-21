@@ -166,6 +166,12 @@ async def test_a_thread_with_nothing_but_protected_messages_is_irreducible():
     result = await cts.compact_origin(openai_client=client, db=db, stream=stream,
                                       thread_state=None, measure=1_000_000, model=MODEL)
     assert result.outcome == cts.OUTCOME_IRREDUCIBLE
+    # Messages past H are no candidates either: a row ending there would never judge valid.
+    stream = await _stream(_thread(12), db=db)
+    object.__setattr__(stream.pinned, "H", ROOT)
+    result = await cts.compact_origin(openai_client=client, db=db, stream=stream,
+                                      thread_state=None, measure=1_000_000, model=MODEL)
+    assert result.outcome == cts.OUTCOME_IRREDUCIBLE
     client.count_input_tokens.assert_not_awaited()
 
 

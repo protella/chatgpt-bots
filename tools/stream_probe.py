@@ -58,7 +58,7 @@ from message_processor.channel_stream import (SELECTION_VERSION, ChannelStream, 
 from message_processor.utilities import reach_tools_for
 from slack_client import actor_tail as actor_tail_module
 from slack_client.history_fetch import FetchBudget, page_messages
-from slack_client.normalizer import ORIGIN_REPLIES
+from slack_client.normalizer import ORIGIN_REPLIES, parse_ts
 
 PROBE_VERSION = 1
 
@@ -114,7 +114,8 @@ async def _independent_origin_walk(client: Any, db: Any, *, team_id: str, channe
     return sorted(eligible), _ts_sha256(eligible)
 
 
-async def _build_side_membership(shared: Any, origin_fetch: Any, db: Any) -> Tuple[List[str], str]:
+async def _build_side_membership(shared: Any, origin_fetch: Any, db: Any, *,
+                                 h: str) -> Tuple[List[str], str]:
     """Re-evaluate the BUILD's OWN origin eligibility over the already-fetched snapshot, against
     a FRESH read-only sidecar read.
 
@@ -126,7 +127,8 @@ async def _build_side_membership(shared: Any, origin_fetch: Any, db: Any) -> Tup
     """
     from message_processor.channel_stream import _freeze_sidecars, classify_chrome
 
-    messages = list(origin_fetch.messages)
+    # At or below H, like the walk it is compared with (see `_origin_verdict`).
+    messages = [m for m in origin_fetch.messages if parse_ts(m.ts) <= parse_ts(h)]
     payload = await db.read_channel_sidecars_for_async(
         shared.team_id, shared.channel_id, sorted({m.ts for m in messages}))
     pin = _freeze_sidecars(payload)
@@ -149,12 +151,16 @@ async def _origin_verdict(client: Any, db: Any, shared: Any, origin_fetch: Any, 
     build for a receipt that finalized after its pin would be the probe lying in the expensive
     direction. Everything else is `unstable`, which acceptance treats as INCONCLUSIVE (re-run),
     never as a failure.
+
+    BOTH SIDES ARE COMPARED AT OR BELOW H. The build also renders our own replies newer than H,
+    and one posted while the probe runs would otherwise read as a build failure.
     """
     root = origin_fetch.origin_root_ts
     built = sorted(item.metadata.get("ts") for item in stream.origin_items
-                   if (item.metadata or {}).get("ts"))
+                   if (item.metadata or {}).get("ts")
+                   and parse_ts(item.metadata["ts"]) <= parse_ts(h))
     built_hash = _ts_sha256(built)
-    out: Dict[str, Any] = {"origin_count": stream.origin_count,
+    out: Dict[str, Any] = {"origin_count": len(built),
                            "origin_sha256": built_hash}
     if not root:
         out.update({"expected_origin_count": 0, "expected_origin_sha256": _ts_sha256(()),
@@ -178,7 +184,7 @@ async def _origin_verdict(client: Any, db: Any, shared: Any, origin_fetch: Any, 
 
     # A MISMATCH. Re-pin the build side, and re-walk once, before blaming anyone.
     try:
-        build_2, build_2_hash = await _build_side_membership(shared, origin_fetch, db)
+        build_2, build_2_hash = await _build_side_membership(shared, origin_fetch, db, h=h)
         walk_2, walk_2_hash = await _independent_origin_walk(
             client, db, team_id=shared.team_id, channel_id=shared.channel_id,
             origin_root_ts=root, h=h, deadline_at=deadline_at,

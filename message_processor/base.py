@@ -286,11 +286,11 @@ class MessageProcessor(ThreadManagementMixin,
                 # stop now, rather than drafting, being refused and rebuilding to reconsider.
                 send_lease.preempt_older_same_sender()
 
-            # H, pinned HERE and never refreshed (spec §1). This is the first instant at which the
-            # turn genuinely exists — the lock is held, the queue is this turn's, and nothing has
-            # been awaited since — so it is the honest answer to "what had this channel said by the
-            # time we committed to answering". Pinned before the steering read and before any
-            # stream or capability await, because every one of those is time in which the channel
+            # H, pinned HERE and never refreshed (spec §1). The turn genuinely exists — the lock is
+            # held, the queue is this turn's, and the only thing awaited since is a catch-up's wait
+            # for the turn before it, below — so it is the honest answer to "what had this channel
+            # said by the time we committed to answering". Pinned before the steering read and before
+            # any stream or capability await, because every one of those is time in which the channel
             # moves, and a window whose ceiling drifts is a window two builds of one turn would
             # disagree about.
             #
@@ -304,6 +304,14 @@ class MessageProcessor(ThreadManagementMixin,
             # thread would be wedged for the life of the process by a single bad ts.
             if channel_turn:
                 meta = message.metadata or {}
+                # A catch-up waits for the turn it queued behind to settle: until then that reply
+                # may be unposted or its receipt in_flight, so this stream would not show it and
+                # the model would answer twice. Waited for HERE, already admitted and holding the
+                # lock, so nothing supersedes this turn or slips in ahead of it meanwhile.
+                # Shielded: cancelling this turn must not cancel the other one's future.
+                prior_settled = meta.pop("prior_turn_settled", None)
+                if prior_settled is not None:
+                    await asyncio.shield(prior_settled)
                 h_pin = admission_watermark.pin(
                     message.channel_id,
                     meta.get("trigger_admission_ts") or meta.get("ts") or message.thread_id)
@@ -1143,7 +1151,8 @@ class MessageProcessor(ThreadManagementMixin,
                 try:
                     await self._dispatch_pending_batch(
                         message, client, thread_key, lock_released,
-                        coverage=committed_queue_coverage(turn))
+                        coverage=committed_queue_coverage(turn),
+                        turn_settled=getattr(turn, "settled", None))
                 except Exception as drain_error:
                     self.log_error(f"Pending-queue drain failed for {thread_key}: {drain_error}", exc_info=True)
                     await self._notify_drain_failure(message, client, thread_key)
@@ -1828,7 +1837,8 @@ class MessageProcessor(ThreadManagementMixin,
 
     async def _dispatch_pending_batch(self, finished_message: Message, client: BaseClient, thread_key: str,
                                       lock_released: Optional["asyncio.Future[None]"] = None,
-                                      coverage: Optional[QueueCoverage] = None):
+                                      coverage: Optional[QueueCoverage] = None,
+                                      turn_settled: Optional["asyncio.Future[None]"] = None):
         """Phase Q: after a turn finishes (lock still held), drain the conversation's
         pending queue into ONE batched catch-up turn and re-dispatch it through the
         normal message pipeline.
@@ -1848,6 +1858,9 @@ class MessageProcessor(ThreadManagementMixin,
           this turn releases the lock (`lock_released`, resolved by the release); if a
           brand-new message wins the lock race first, the batch trigger simply
           re-enqueues — nothing is ever lost.
+        - `turn_settled` (the finished turn's `TurnRuntime.settled`; None for a caller that does
+          not go through main.py) rides on the trigger: a channel catch-up is admitted at once,
+          but waits on it before it pins H (process_message).
         - Messages left beyond QUEUE_MAX_BATCH drain on the following turn via this
           same hook (loop-until-empty is emergent, no dedicated loop needed).
         - `coverage` (the finished turn's committed QueueCoverage): after the linger and before
@@ -2063,6 +2076,11 @@ class MessageProcessor(ThreadManagementMixin,
             # more than one and would leave the single-message drain paying the full debounce for
             # nothing. Stamped here, where the trigger's metadata is guaranteed to exist.
             trigger.metadata["queue_drained"] = True
+            # The turn this batch queued behind, for the wait before the catch-up pins H. One left
+            # by an earlier drain names a turn this one no longer follows.
+            trigger.metadata.pop("prior_turn_settled", None)
+            if turn_settled is not None:
+                trigger.metadata["prior_turn_settled"] = turn_settled
             # T2-10: hand the trigger turn the earlier messages' image parts and attachment failures.
             # process_message folds the images into this turn's multipart content (respecting the
             # per-turn cap) and routes the failures through the failed-files notice.

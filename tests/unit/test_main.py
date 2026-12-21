@@ -2365,6 +2365,34 @@ class TestTurnSettlementOrdering:
         assert captured["turn"].pending_tool_flights == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("ending", ["reply", "raised"])
+    async def test_the_settled_future_resolves_only_after_the_ledger_settles(self, bot, ending):
+        """A queued catch-up waits on this future. Resolved early, it reads our reply while the
+        receipt is still in flight; never resolved, the queued message is never answered."""
+        from message_processor.client_contract import Message, Response
+        from message_processor import outbound_receipts
+
+        captured, resolved_at_settle = {}, []
+        bot._emit_turn_start = lambda message, turn, **kw: captured.setdefault("turn", turn)
+        bot.processor.process_message = AsyncMock(
+            side_effect=RuntimeError("boom") if ending == "raised" else None,
+            return_value=Response(type="text", content="pong", metadata={"streamed": False}))
+        client = self._client()
+        client.handle_error = AsyncMock()
+
+        async def _settle(ledger, turn=None):
+            resolved_at_settle.append(turn.settled.done())
+
+        with patch.object(outbound_receipts, "settle_ledger", _settle):
+            await bot.handle_message(
+                Message(text="q", user_id="U1", channel_id="C1", thread_id="10.0",
+                        metadata={"ts": "10.0"}),
+                client)
+
+        assert resolved_at_settle == [False]
+        assert captured["turn"].settled.done()
+
+    @pytest.mark.asyncio
     async def test_a_cancellation_landing_on_the_finalizer_still_revokes_and_settles(self, bot):
         """The window this closes: a cancellation arriving while the turn is finishing its
         flights used to be caught and stepped over, so revocation never happened and the ledger

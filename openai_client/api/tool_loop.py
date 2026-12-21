@@ -55,7 +55,7 @@ def _err_code(result: Any) -> str:
 
 
 def _function_calls(sink: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The dispatchable function_call entries of a round's sink (reasoning items excluded)."""
+    """The dispatchable function_call entries of a round's sink (replayed items excluded)."""
     return [e for e in sink if e.get("type", "function_call") == "function_call"]
 
 
@@ -149,8 +149,8 @@ async def _run_tool_round(
     steps: Optional[_StepEmitter] = None,
     stop_check: Optional[Callable[[], bool]] = None,
 ) -> bool:
-    """Dispatch one round's calls, then replay the round's items (reasoning items in
-    place, each function_call followed by its function_call_output) onto the input.
+    """Dispatch one round's calls, then replay the round's items (reasoning and sandbox
+    items in place, each function_call followed by its function_call_output) onto the input.
     ``hosted_carry`` is the round's hosted-tool findings (see ``_replay_hosted_carry``).
 
     ``result_overrides`` (id(call) -> result) short-circuits specific calls: they are NOT
@@ -221,9 +221,10 @@ def _replay_round_items(sink: List[Dict[str, Any]], input_items: List[Dict[str, 
     the same replay so the loop can continue — a function_call left without a matching
     function_call_output earns a 400 on the next request."""
     # Replay in encounter order — reasoning models require their reasoning items to
-    # precede the paired function_call when the conversation is replayed statelessly.
+    # precede the paired function_call when the conversation is replayed statelessly. Sandbox
+    # calls go back exactly as they came: they already ran, so they are never a local call pair.
     for entry in sink:
-        if entry.get("type") == "reasoning":
+        if entry.get("type") in ("reasoning", "code_interpreter_call"):
             if entry.get("item"):
                 input_items.append(entry["item"])
             continue
@@ -271,11 +272,11 @@ def _replay_hosted_carry(input_items: List[Dict[str, Any]],
                          hosted_carry: Optional[List[str]]) -> None:
     """Carry what this round's hosted tools found into the next round's input, then clear it.
 
-    The stateless loop replays reasoning items and local call pairs, nothing else — a hosted
-    `web_search_call` / `mcp_call` and its results are gone from the next request. A reasoning
-    item used to be the only record of them, and gpt-6-astra often emits none — then nothing
-    told the next round what the searches had found (prod: a research job re-ran its searches
-    for 161 rounds, its plan resetting to step 1 every time).
+    The stateless loop replays reasoning items, sandbox calls and local call pairs, nothing else
+    — a hosted `web_search_call` / `mcp_call` and its results are gone from the next request. A
+    reasoning item used to be the only record of them, and gpt-6-astra often emits none — then
+    nothing told the next round what the searches had found (prod: a research job re-ran its
+    searches for 161 rounds, its plan resetting to step 1 every time).
 
     Same placement and role as the `view_image` drain below, for the same reasons: AFTER every
     function_call/function_call_output pair, and USER role because it is untrusted external
