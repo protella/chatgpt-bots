@@ -1940,9 +1940,9 @@ truststore==0.10.5 \
     # via
     #   httpcore2
     #   httpx2
-types-croniter==6.2.4.20261122 \
-    --hash=sha256:0f6231c362bcc1b28f2543a4f5e1d3839b6a814a71d6d3226f39deb8f5fdcfea \
-    --hash=sha256:c777dcde6a783dcc3b7959bf3b4e3ea3689dfa2da389270ff9879221b02c2bd0
+types-croniter==8.0.0.20261217 \
+    --hash=sha256:2da6e8a276d6fc89a63e1411c60b17b95bbe193d39c5a8801cc20f844cfaade5 \
+    --hash=sha256:390fc949c10e22a7b154d20cdfdba42e7845df0bb78b84fa9b99f9f020a3334a
     # via -r requirements.in
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
