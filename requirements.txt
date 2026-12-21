@@ -1336,9 +1336,9 @@ numpy==2.5.5 \
     # via
     #   pandas
     #   pandas-stubs
-openai==3.67.0 \
-    --hash=sha256:ba94628a464f6c96ef8726f26f02efccc8064d90eb1d7c146c8a0b22cabd5ff4 \
-    --hash=sha256:f27e36c73322a56a843ccad2887deac5fd2a0678b509125f2d9814e25e9c610d
+openai==3.74.1 \
+    --hash=sha256:9ec74ea45877387c6eb84c18eeedf2b7ca1327cd164d1a3abe1cb0d36cd28c6a \
+    --hash=sha256:d929e767ec9f855e329778ec1d2b10e6620808d7abe2665a70612ce3c33f63ba
     # via -r requirements.in
 openpyxl==3.1.5 \
     --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2 \
@@ -1822,9 +1822,9 @@ pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
     --hash=sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c
     # via pytest
-pypdf==7.3.1 \
-    --hash=sha256:2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3 \
-    --hash=sha256:b4ff1c72c540a8491e7bab197e34eb4f21db5d92e4c962a66b1cf4abf336e234
+pypdf==7.4.2 \
+    --hash=sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7 \
+    --hash=sha256:f1051628b0743fbbb547b7d2a2cfac8a66dafd038605502b8a0f5fd815ce9f59
     # via -r requirements.in
 pypdfium2==5.15.2 \
     --hash=sha256:0185193bbdf0cc39f0bf31954c25f12edb81048bcb628ea4fc3dccf8d2ce2aef \
@@ -1872,9 +1872,9 @@ pytest-cov==7.1.0 \
     --hash=sha256:30674f2b5f6351aa09702a9c8c364f6a01c27aae0c1366ae8016160d1efc56b2 \
     --hash=sha256:a0461110b7865f9a271aa1b51e516c9a95de9d696734a2f71e3e78f46e1d4678
     # via -r requirements.in
-pytest-env==1.11.0 \
-    --hash=sha256:02e7293099b82510d764c3f63351c50d4e2cd6dadafa987ad6dc5668596b2c14 \
-    --hash=sha256:b81ca08112684f94f2220638ed1c3799164c352acb6b4c6e22005390e164fc7f
+pytest-env==1.11.2 \
+    --hash=sha256:5f39891c1778f3e422df1585c93a6e7e7efed87007afa4a01b32e0a3b7c64bd5 \
+    --hash=sha256:c5f77ab5512351059ab8d49e163e13207ca31bb36355a07ae590cc813fdbe0ba
     # via -r requirements.in
 pytest-mock==3.17.0 \
     --hash=sha256:1b82aa4b37137248bd687055e109723debeb07b489de1565297dc9589c5f2d6b \
@@ -1908,13 +1908,13 @@ six==1.17.0 \
     --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274 \
     --hash=sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81
     # via html5lib
-slack-bolt==1.31.1 \
-    --hash=sha256:2949240d2bf17a6f4570d9d09146dc41244a0f895eb24d542ce21935d979fc47 \
-    --hash=sha256:7baea96815c356a0b0d0d2515e1b9a47ef581af2d5405601700ac68ccc4b0a3e
+slack-bolt==1.31.2 \
+    --hash=sha256:521d99d5ea2f819a100165bb4a7f84a0f6115ebe303802665bb9cc811c138598 \
+    --hash=sha256:7c6029c4670a9330826d48cc8190b2d717c66befeb708cbd6bda628624df7735
     # via -r requirements.in
-slack-sdk==3.51.0 \
-    --hash=sha256:6c63e6e00ef08df3afcf5b64f092a3311d83bd3d64d1bb8f13e4dfe6c515a7b9 \
-    --hash=sha256:f40ce872d64d13dfa260b12f9cd0f762ad90504f358ed4acab6f61683f9ab5b5
+slack-sdk==3.53.0 \
+    --hash=sha256:6f888678c026d06872d583b3b3cfc9f069b4431fbca1e97f953f50fd6d7ae6bb \
+    --hash=sha256:ff29e1276e021bf28450269b8035561e9004f2cee4a219c2a3d0ba0fd5744259
     # via
     #   -r requirements.in
     #   slack-bolt
