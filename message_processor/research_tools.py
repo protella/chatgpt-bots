@@ -55,6 +55,7 @@ from message_processor.canvas_content import CANVAS_MIMETYPE
 from config import clamp_effort, config
 from message_processor import document_tools, outbound_receipts
 from message_processor.artifacts import strip_citation_markers, strip_sandbox_links
+from message_processor.prompts import POSTABLE_FILE_TYPES, POSTABLE_FILES_NOTE
 from message_processor.context_meter import MeterHook, usable_limit
 from message_processor.destination_tools import parse_destination_marker
 from message_processor.tool_registry import (SURFACE_CHANNEL, SURFACE_DM, ToolContext,
@@ -623,7 +624,7 @@ def get_start_background_job_schema() -> dict:
                             "type": {
                                 "type": "string",
                                 "enum": ["powerpoint", "spreadsheet", "pdf", "document",
-                                         "image", "archive"],
+                                         "image", "video", "archive"],
                             },
                             "description": {
                                 "type": "string",
@@ -633,7 +634,8 @@ def get_start_background_job_schema() -> dict:
                             "filename": {
                                 "type": "string",
                                 "description": ("Filename with extension, e.g. "
-                                                "'deliverable.pptx'."),
+                                                "'deliverable.pptx'. Only these types can be "
+                                                f"posted to Slack: {POSTABLE_FILE_TYPES}."),
                             },
                         },
                         "required": ["type", "description"],
@@ -872,7 +874,7 @@ def get_update_todos_schema() -> dict:
 
 _DELIVERABLE_EXT = {
     "powerpoint": "pptx", "spreadsheet": "xlsx", "pdf": "pdf",
-    "document": "docx", "image": "png", "archive": "zip",
+    "document": "docx", "image": "png", "video": "mp4", "archive": "zip",
 }
 
 # Deliberately small. A job that claims eight files is a job that will half-build six of them.
@@ -3273,7 +3275,8 @@ async def _run_build_phase(*, processor, client, channel_id: str, thread_root: s
     findings_block = findings.strip() or _BUILD_ONLY_SOURCES
     instruction_item = {"role": "developer", "content": _BUILD_JOB_INSTRUCTION.format(
         task=task, deliverables=_deliverables_lines(deliverables), findings=findings_block,
-        sandbox=_SANDBOX_ENVIRONMENT_BLOCK, todos=card.todos.as_prompt_block())}
+        sandbox=f"{_SANDBOX_ENVIRONMENT_BLOCK}\n\nOUTPUT FORMATS: {POSTABLE_FILES_NOTE}",
+        todos=card.todos.as_prompt_block())}
     # Corrections the research model already folded in. Built BEFORE the boundary drain below,
     # so the two never overlap: this item is what was already applied, those are what is new.
     applied_item: Optional[Dict[str, Any]] = None

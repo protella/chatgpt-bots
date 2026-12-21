@@ -1257,7 +1257,7 @@ class BotConfig:
         e.strip().lower().lstrip(".")
         for e in os.getenv(
             "ARTIFACT_ALLOWED_EXTENSIONS",
-            "png,jpg,jpeg,gif,webp,pdf,csv,tsv,json,txt,md,xlsx,docx,pptx,zip"
+            "png,jpg,jpeg,gif,webp,mp4,pdf,csv,tsv,json,txt,md,xlsx,docx,pptx,zip"
         ).split(",") if e.strip()
     ])
     # Whole-phase bound on downloading + uploading a turn's artifacts. The answer is already

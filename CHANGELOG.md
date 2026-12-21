@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ## [3.5.6] - 2026-12-21
 
+### ✨ Added
+
+- **The bot can post videos.** An mp4 it builds in the sandbox, in a reply or a background job, is
+  now delivered instead of rejected (25 MB per-file limit, as for other files). The bot is also
+  told which file types it can post, so it picks a format Slack supports.
+
 ### 🐛 Fixed
 
 - **Background build jobs no longer start over.** A job forgot the code it had already run each

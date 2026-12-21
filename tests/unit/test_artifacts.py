@@ -517,6 +517,11 @@ class TestSanitizeFilename:
         # caps, not the extension allowlist, are what bound it.
         assert sanitize_filename("archive.zip") == "archive.zip"
 
+    def test_a_real_mp4_is_publishable(self):
+        assert sanitize_filename("cfile_6a5302c93590819.mp4") == "output_1.mp4"
+        assert _magic_ok(b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00", "mp4") is True
+        assert _magic_ok(b"not a video at all", "mp4") is False
+
     def test_extensionless_and_dotfiles_refused(self):
         assert sanitize_filename("README") is None
         assert sanitize_filename(".bashrc") is None

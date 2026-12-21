@@ -214,6 +214,18 @@ class TestReadDocumentPath:
         assert ctx.client.download_file.await_args.kwargs["allow_html"] is False
 
     @pytest.mark.asyncio
+    async def test_read_document_refuses_a_posted_video_instead_of_decoding_it(self):
+        """The bot's own posted files get a row, and an mp4 decodes as text without an error."""
+        dt = self._fresh_cache()
+        row = {"file_id": "F77", "filename": "clip.mp4", "mime_type": "video/mp4",
+               "url_private": "https://files.slack.com/clip.mp4"}
+        ctx = _read_ctx(row, b"\x00\x00\x00\x20ftypisom" + b"\x01" * 64)
+        out = await dt.execute_read_document(ctx, {"filename": "clip.mp4"})
+        assert out["ok"] is False
+        assert "mount_file" in out["detail"]
+        ctx.client.download_file.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_read_document_reports_a_sign_in_page_as_a_failure(self):
         """Not "here is a login form" — the empty-content error result has to surface as
         extraction_failed, carrying the canvas_unavailable detail."""

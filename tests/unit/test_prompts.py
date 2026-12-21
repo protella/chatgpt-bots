@@ -2,8 +2,10 @@
 
 import re
 import pytest
+from config import config
 from message_processor.prompts import (
     CODE_INTERPRETER_GUIDANCE,
+    POSTABLE_FILES_NOTE,
     SLACK_SYSTEM_PROMPT,
     CLI_SYSTEM_PROMPT,
     IMAGE_ANALYSIS_PROMPT,
@@ -193,6 +195,16 @@ class TestPrompts:
         assert "mode\n`build`" in CODE_INTERPRETER_GUIDANCE
         # ...and cover the retry case, which is how a 30-second attempt becomes ten minutes.
         assert "if your first approach in here fails" in CODE_INTERPRETER_GUIDANCE
+
+    def test_the_model_knows_which_file_types_can_be_posted(self):
+        """A type outside the allowlist is dropped after the work is done, so the model has to
+        know the list where it picks a format: inline, declaring a job's file, and building it."""
+        from message_processor import research_tools as rt
+        listed = ", ".join(config.artifact_allowed_extensions)
+        assert listed in POSTABLE_FILES_NOTE and "H.264" in POSTABLE_FILES_NOTE
+        assert POSTABLE_FILES_NOTE in CODE_INTERPRETER_GUIDANCE
+        items = rt.get_start_background_job_schema()["parameters"]["properties"]["deliverables"]
+        assert listed in items["items"]["properties"]["filename"]["description"]
 
     def test_background_job_tool_advertises_itself_for_slow_sandbox_work(self):
         """The other half of the same routing fix: the model reading `start_background_job` must

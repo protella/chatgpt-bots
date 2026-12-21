@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, cast
 
 from message_processor.canvas_content import CANVAS_MIMETYPE
 from config import config
-from message_processor.ingestion.document_handler import DocumentHandler
+from message_processor.ingestion.document_handler import DENIED_EXTENSIONS, DocumentHandler
 from message_processor.tool_registry import ToolContext, ToolRegistry
 
 # One slice of document text per tool round — big enough to be useful,
@@ -272,6 +272,13 @@ async def load_document_text(client: Any, doc: Dict[str, Any], *,
     if not url_private and not doc_file_id:
         # Before the cache and before on_miss: a row with no way to fetch it claims nothing.
         return {"error": "no_source_ref"}
+    filename = str(doc.get("filename") or "")
+    if doc.get("mime_type") != CANVAS_MIMETYPE and filename.lower().endswith(DENIED_EXTENSIONS):
+        # Our own posted files get a row too, and a video or an archive decodes "cleanly" into
+        # mojibake. The same denylist that keeps such a file out at ingestion.
+        return {"error": "extraction_failed",
+                "detail": f"{filename} is not a text document. To work with it, bring its bytes "
+                          "into the sandbox with mount_file."}
 
     cache_key = cast(str, doc_file_id or url_private)  # one of the two is present (checked above)
     if not bypass_cache:

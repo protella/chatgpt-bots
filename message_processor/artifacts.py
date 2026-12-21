@@ -85,7 +85,7 @@ _OOXML_FORBIDDEN_TYPES = ("macroenabled", "ms-office.vbaproject", "ms-excel.shee
 
 _EXT_MIME = {
     "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
-    "webp": "image/webp", "pdf": "application/pdf", "csv": "text/csv",
+    "webp": "image/webp", "mp4": "video/mp4", "pdf": "application/pdf", "csv": "text/csv",
     "tsv": "text/tab-separated-values", "json": "application/json", "txt": "text/plain",
     "md": "text/markdown",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -307,6 +307,8 @@ def _magic_ok(data: bytes, ext: str) -> bool:
         return False
     if ext == "webp":
         return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if ext == "mp4":
+        return data[4:8] == b"ftyp"
     expected = _MAGIC.get(ext)
     if expected:
         if not any(data.startswith(sig) for sig in expected):

@@ -215,6 +215,17 @@ the answer. And a generated data file (a chart, a workbook, a deck) is a FILE, n
 --- END CANVASES ---"""
 
 
+# What delivery will actually post (config.artifact_allowed_extensions), told to the model where it
+# picks a format: a type outside the list is dropped at the end, after all the work is done. Bound
+# at import, since the list is an .env setting. The encoding was probed live 2026-12-21: Slack
+# makes a playable rendition of an H.264 mp4, but only a still thumbnail of an mp4v one.
+POSTABLE_FILE_TYPES = ", ".join(config.artifact_allowed_extensions)
+POSTABLE_FILES_NOTE = (
+    f"Only these file types can be posted to Slack: {POSTABLE_FILE_TYPES}. Any other type is "
+    "dropped, so pick the format from this list."
+    + (" Encode an mp4 as H.264 with yuv420p pixels (AAC for sound) so it plays in Slack; "
+       "OpenCV's mp4v does not." if "mp4" in config.artifact_allowed_extensions else ""))
+
 # F32: appended when the code_interpreter tool is in the tools array. Static text (prompt-cache
 # safe). Two jobs: get the model to COMPUTE instead of eyeballing, and make it stop writing the
 # `sandbox:` download links that are dead on arrival in Slack.
@@ -299,6 +310,7 @@ or rebuild whatever you still need.
   - Save what you want the user to have: a chart (PNG), a cleaned dataset (CSV/XLSX), a report
     (PDF), a diagram (PNG, via graphviz). Give it a real filename (`revenue_by_region.png`, not
     `output.png`) — the user sees that name.
+  - """ + POSTABLE_FILES_NOTE + """
   - Save NOTHING you don't want posted. Keep intermediates in memory; don't write scratch files
     to disk. If you only need a number, print it — don't save a file to get it.
   - Save each thing ONCE, and don't also display it inline — that posts the same chart twice.
