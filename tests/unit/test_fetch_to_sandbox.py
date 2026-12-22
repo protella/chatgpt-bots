@@ -423,6 +423,37 @@ class TestSuppressionIsExplained:
         assert "NOTHING FAILED" in instruction
         assert "import_web_image" in instruction
 
+    async def test_a_file_over_the_size_limit_is_named_to_the_delivery_model(self, monkeypatch):
+        """Refused for size used to look like a build that lost its output."""
+        from message_processor import artifacts as artifacts_mod
+        from message_processor import research_tools as rt
+
+        monkeypatch.setattr(artifacts_mod.config, "artifact_max_mb", 1)
+        video = b"\x00\x00\x00\x18ftypisom" + b"\x00" * (2 * 1024 * 1024)
+        listed = MagicMock(id="f1", source="assistant", path="/mnt/data/pour.mp4", bytes=None)
+        seen = {}
+
+        async def _capture(**kwargs):
+            seen["messages"] = kwargs.get("messages")
+            return {"text": "", "tools_used": [], "local_tool_calls": []}
+
+        processor = MagicMock(container_manager=None)
+        processor.openai_client = _container_listing([listed], video)
+        processor.openai_client.create_streaming_response_with_tool_loop = _capture
+        build = {"ledger_key": "C1:100.0#job:big", "container_ids": ["cntr_1"],
+                 "suppress_digests": [], "expect_filenames": ["pour.mp4"]}
+
+        staged = await rt._stage_build(processor, job_id="big", build=build)
+        assert staged == [] and build["oversized"] == ["pour.mp4"]
+
+        await rt._plan_delivery(
+            processor, job_id="big", task="make the video", report="", staged=staged,
+            snapshot=[], system_prompt="DEV", model="gpt-6.3-astra",
+            channel_id="C1", thread_root="100.0", oversized=build["oversized"])
+        instruction = seen["messages"][-1]["content"]
+        assert "TOO BIG TO POST: pour.mp4" in instruction and "1 MB limit" in instruction
+        assert "FILES THE JOB BUILT: none" not in instruction
+
     async def test_nothing_is_said_when_nothing_was_held_back(self, monkeypatch):
         from message_processor import research_tools as rt
 

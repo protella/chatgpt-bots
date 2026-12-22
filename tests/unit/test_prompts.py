@@ -202,6 +202,7 @@ class TestPrompts:
         from message_processor import research_tools as rt
         listed = ", ".join(config.artifact_allowed_extensions)
         assert listed in POSTABLE_FILES_NOTE and "H.264" in POSTABLE_FILES_NOTE
+        assert f"at most {config.artifact_max_mb} MB" in POSTABLE_FILES_NOTE
         assert POSTABLE_FILES_NOTE in CODE_INTERPRETER_GUIDANCE
         items = rt.get_start_background_job_schema()["parameters"]["properties"]["deliverables"]
         assert listed in items["items"]["properties"]["filename"]["description"]

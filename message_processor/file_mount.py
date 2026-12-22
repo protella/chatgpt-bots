@@ -265,7 +265,8 @@ async def execute_mount_file(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str
     if len(data) > _max_bytes():
         return _err("file_too_large",
                     f"{entry['filename']} is {len(data) / (1024 * 1024):.1f} MB, over the "
-                    f"{config.mount_max_mb} MB mount limit.")
+                    f"{config.mount_max_mb} MB mount limit, so the sandbox cannot open it. The "
+                    "same file uploaded again will not fit either.")
 
     # The upload itself is `stage_bytes` — one place where bytes enter a container, so a user's
     # own SVG gets the same gzip transport a fetched one does instead of the raw 400. The

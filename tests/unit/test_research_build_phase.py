@@ -1057,6 +1057,22 @@ class TestMergeAgainstRealSelection:
 
         assert [s.filename for s in staged] == ["deck.pdf"]
 
+    async def test_a_replacement_too_big_to_post_does_not_ship_the_old_copy(self, monkeypatch):
+        # Refused for size, the new deck.pdf never became a candidate, so the merge posted the
+        # abandoned sandbox's older deck.pdf as the finished one and hid the size warning.
+        monkeypatch.setattr(artifacts_mod.config, "artifact_max_mb", 1)
+        processor = _processor()
+        processor.openai_client = _openai_container(
+            {"f1": ("deck.pdf", _PDF + b"\x00" * (2 * 1024 * 1024))})
+        build = {"ledger_key": "C1:1.0#job:j", "container_ids": ["cntr_new"],
+                 "suppress_digests": [], "expect_filenames": ["deck.pdf"],
+                 "banked_container_ids": ["cntr_job1"],
+                 "banked_staged": [_staged("deck.pdf", tag="old")],
+                 "banked_suppressed_inputs": [], "banked_embedded": [], "banked_produced": []}
+
+        assert await rt._stage_build(processor, job_id="j", build=build) == []
+        assert build["oversized"] == ["deck.pdf"]
+
     async def test_an_unchanged_document_does_not_discard_the_banked_member(self):
         # The replacement only re-made the deck the user had already given us: real selection
         # holds it back as an unchanged input AND records photo.png as embedded in it. Crediting

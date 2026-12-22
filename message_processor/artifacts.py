@@ -123,6 +123,8 @@ class ArtifactRef:
     # cheap early rejection, never a guarantee. The streaming download is what actually bounds
     # memory.
     size_bytes: Optional[int] = None
+    # Set when the download was refused for size, so the caller can say why the file is missing.
+    oversized: bool = False
 
 
 def collect_container_ids(sink: Optional[List[Dict[str, Any]]]) -> List[str]:
@@ -381,6 +383,7 @@ async def _stream_download(raw: Any, ref: ArtifactRef, max_bytes: int) -> Option
         except (TypeError, ValueError):
             declared = 0
         if declared > max_bytes:
+            ref.oversized = True
             logger.warning(
                 f"Artifact refused before download ({declared} bytes > cap): {ref.filename}")
             return None
@@ -390,6 +393,7 @@ async def _stream_download(raw: Any, ref: ArtifactRef, max_bytes: int) -> Option
                 continue
             total += len(chunk)
             if total > max_bytes:
+                ref.oversized = True
                 logger.warning(
                     f"Artifact refused mid-download (exceeded {config.artifact_max_mb}MB cap): "
                     f"{ref.filename}")
@@ -409,6 +413,7 @@ async def _download(openai_client: Any, ref: ArtifactRef, max_bytes: int,
     # for assistant-written files), so this is an optimization — the streaming read below is the
     # actual bound.
     if ref.size_bytes is not None and ref.size_bytes > max_bytes:
+        ref.oversized = True
         logger.warning(
             f"Artifact refused from listing ({ref.size_bytes} bytes > cap): {ref.filename}")
         return None
@@ -545,13 +550,16 @@ def _embedded_member_owners(candidates: List[Dict[str, Any]]) -> Dict[str, str]:
     deck" instead of leaving the file's absence to be read as a failed build.
     """
     owners: Dict[str, str] = {}
+    # Only a member the size of one of the candidates can match one. Skipping the rest keeps a big
+    # workbook's sheets from being decompressed in full just to be hashed.
+    sizes = {len(c["data"]) for c in candidates}
     for candidate in candidates:
         if candidate["ext"] not in _COMPOSITE_EXTS:
             continue
         try:
             with zipfile.ZipFile(io.BytesIO(candidate["data"])) as zf:
                 for info in zf.infolist():
-                    if info.is_dir() or info.file_size == 0:
+                    if info.is_dir() or info.file_size == 0 or info.file_size not in sizes:
                         continue
                     owners.setdefault(hashlib.sha256(zf.read(info)).hexdigest(),
                                       candidate["filename"])
@@ -626,6 +634,7 @@ async def _gather_candidates(
     ledger_key: str,
     expect_filenames: Optional[List[str]] = None,
     deadline: Optional[float] = None,
+    oversized_out: Optional[List[str]] = None,
 ) -> tuple:
     """Phase 1 of publication: list the container(s), drop what already went out, and download
     + validate everything that's left. Returns ``(candidates, skipped)``.
@@ -705,11 +714,8 @@ async def _gather_candidates(
         dl_timeout = _API_TIMEOUT if remaining is None else min(_API_TIMEOUT, remaining)
         data = await _download(openai_client, ref, max_bytes, timeout=dl_timeout)
         if not data:
-            continue
-
-        if len(data) > max_bytes:
-            logger.warning(
-                f"Artifact rejected (>{config.artifact_max_mb}MB): {filename} ({len(data)} bytes)")
+            if ref.oversized and oversized_out is not None and filename not in oversized_out:
+                oversized_out.append(filename)
             continue
 
         ext = filename.rpartition(".")[2].lower()
@@ -1091,6 +1097,7 @@ async def stage_artifacts(
     suppressed_inputs_out: Optional[List[str]] = None,
     embedded_out: Optional[List[Tuple[str, str]]] = None,
     produced_out: Optional[List[str]] = None,
+    oversized_out: Optional[List[str]] = None,
 ) -> List[StagedArtifact]:
     """Gather + select + hold in memory. Publishes NOTHING. Never raises.
 
@@ -1108,6 +1115,8 @@ async def stage_artifacts(
     anywhere, so the accepted list cannot answer "did this generation make a file called X?" — and
     a caller merging two generations has to know, or it republishes a stale copy of a name the
     fresh pass really did produce.
+
+    ``oversized_out`` is filled with the names refused for being over ``config.artifact_max_mb``.
     """
     lock = publication_lock(ledger_key)
     try:
@@ -1119,15 +1128,16 @@ async def stage_artifacts(
                 openai_client=openai_client, container_ids=container_ids,
                 container_manager=container_manager, ledger_key=ledger_key,
                 expect_filenames=[f.lower() for f in (expect_filenames or ())],
-                deadline=deadline)
+                deadline=deadline, oversized_out=oversized_out)
             if skipped:
                 # Never silently truncate: the model is about to be shown a manifest, and a file
                 # missing from it is a file it cannot choose to publish.
                 logger.warning(f"Staging for {ledger_key} stopped at the download budget — "
                                f"{skipped} container file(s) never examined")
             if produced_out is not None:
-                for candidate in candidates:
-                    name = candidate.get("filename")
+                # A file refused for size was still produced: without its name here, a caller
+                # merging generations would post an older copy of it as the finished one.
+                for name in [c.get("filename") for c in candidates] + list(oversized_out or ()):
                     if name and name not in produced_out:
                         produced_out.append(name)
             if not candidates:

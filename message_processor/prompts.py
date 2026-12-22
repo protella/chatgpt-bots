@@ -222,7 +222,11 @@ the answer. And a generated data file (a chart, a workbook, a deck) is a FILE, n
 POSTABLE_FILE_TYPES = ", ".join(config.artifact_allowed_extensions)
 POSTABLE_FILES_NOTE = (
     f"Only these file types can be posted to Slack: {POSTABLE_FILE_TYPES}. Any other type is "
-    "dropped, so pick the format from this list."
+    "dropped, so pick the format from this list. Each file can be at most "
+    f"{config.artifact_max_mb} MB; a bigger one is not posted, so check the size of anything large "
+    "before you finish and make it smaller if it is over. One over "
+    f"{config.mount_max_mb} MB cannot be mounted again later to revise, so go past that only when "
+    "the user wants the size or quality."
     + (" Encode an mp4 as H.264 with yuv420p pixels (AAC for sound) so it plays in Slack; "
        "OpenCV's mp4v does not." if "mp4" in config.artifact_allowed_extensions else ""))
 
@@ -259,7 +263,7 @@ five silent minutes.
 The sandbox is also temporary — it is recycled after a spell of inactivity. So if you come back
 to a thread and /mnt/data is empty, nothing is lost: mount what you need again and rebuild.
 Everything the thread has ever shared or produced, including files YOU built earlier, stays
-mountable.
+mountable, unless it is over the mount size limit.
 
 Use list_sandbox_files when you need to know what is actually in the sandbox — before rebuilding
 something an earlier turn may already have made, or to find the path of something you built.

@@ -51,8 +51,9 @@ _PAGE_LIMIT = 200
 # ladder in `fetch_page` honors Retry-After when one arrives anyway.
 _PAGE_PAUSE_S = 1.2
 
-# One transfer's ceiling is `artifact_max_mb` (an export part is a deliverable, so it takes the
-# outbound cap), so a bigger export becomes several parts.
+# One transfer's ceiling, so a bigger export becomes several parts. A part is a deliverable too,
+# so a lower outbound cap (`artifact_max_mb`) still wins.
+_MAX_PART_MB = 25
 _PART_TEMPLATE = "export-part-{:03d}.jsonl"
 
 
@@ -61,7 +62,7 @@ def _err(code: str, message: str, **extra: Any) -> Dict[str, Any]:
 
 
 def _max_transfer_bytes() -> int:
-    return int(config.artifact_max_mb) * 1024 * 1024
+    return min(_MAX_PART_MB, int(config.artifact_max_mb)) * 1024 * 1024
 
 
 def _web(client: Any, name: str) -> Optional[Callable[..., Any]]:

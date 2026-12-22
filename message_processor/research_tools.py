@@ -978,6 +978,15 @@ _DELIVERY_SUPPRESSED_INPUTS_BLOCK = (
     "the web can be posted directly with import_web_image.\n\n"
 )
 
+# Same failure mode, third cause: the file was built and then refused for its size. Nothing else in
+# front of the delivery model says so.
+_DELIVERY_OVERSIZED_BLOCK = (
+    "TOO BIG TO POST: {names}. Built, but over the {limit} MB limit for one posted file, so it "
+    "cannot be posted from this job. If the user asked for it, tell them plainly that it came out "
+    "too large to post and offer to make a smaller version. If it was only working material, "
+    "leave it out of your message.\n\n"
+)
+
 # The other silent suppression, and the same failure mode. Live 2026-09-09: the build embedded a
 # declared photo into the declared deck, the publisher correctly kept the loose copy out — and the
 # delivery model, seeing a one-file manifest, told the user the photo "didn't make it".
@@ -3628,7 +3637,8 @@ async def _stage_build(processor, *, job_id: str, build: Dict[str, Any]) -> List
 
     Whatever the publisher held back as an unchanged INPUT is written back onto ``build`` under
     ``suppressed_inputs``, and whatever it folded into a document under
-    ``embedded_ingredients`` — the same way ``notes`` rides that dict to the delivery phase. The
+    ``embedded_ingredients``, and whatever was refused for its size under ``oversized`` — the
+    same way ``notes`` rides that dict to the delivery phase. The
     delivery model has to be told WHY its manifest is short: left to infer it, it reads an empty
     manifest as a build that lost its output, which is exactly what happened live.
 
@@ -3645,6 +3655,7 @@ async def _stage_build(processor, *, job_id: str, build: Dict[str, Any]) -> List
     embedded: List[Tuple[str, str]] = []
     # Everything this pass PRODUCED, before selection — what the banked-file merge accounts against.
     produced: List[str] = []
+    oversized: List[str] = []
     banked_ids = set(build.get("banked_container_ids") or ())
     # An abandoned container's ids survive in the observed list, and gathering it again would
     # read a stale generation alongside the fresh one — too late for the file_id de-duplication
@@ -3666,7 +3677,8 @@ async def _stage_build(processor, *, job_id: str, build: Dict[str, Any]) -> List
             time_budget=config.artifact_publish_timeout,
             suppressed_inputs_out=suppressed_inputs,
             embedded_out=embedded,
-            produced_out=produced)
+            produced_out=produced,
+            oversized_out=oversized)
     except Exception as e:  # noqa: BLE001
         processor.log_error(f"Build phase {job_id} staging failed: {e}", exc_info=True)
         staged = []
@@ -3674,6 +3686,11 @@ async def _stage_build(processor, *, job_id: str, build: Dict[str, Any]) -> List
     carried = _merge_banked_artifacts(processor, job_id=job_id, build=build, staged=staged,
                                       produced=produced, suppressed_inputs=suppressed_inputs,
                                       embedded=embedded)
+    # A smaller file of the same name that did stage is the one the user gets.
+    available = _names(staged) | _names(carried)
+    oversized = [n for n in oversized if n.lower() not in available]
+    if oversized:
+        build["oversized"] = oversized
     processor.log_info(f"Build phase {job_id} staged {len(staged) + len(carried)} file(s)")
     return staged + carried
 
@@ -4010,7 +4027,8 @@ async def _run_background_job(*, processor, client, channel_id: str, thread_root
             build_notes=(build or {}).get("notes") or "", late_notes=late_notes,
             applied_notes=applied_notes,
             suppressed_inputs=(build or {}).get("suppressed_inputs"),
-            embedded_ingredients=(build or {}).get("embedded_ingredients"))
+            embedded_ingredients=(build or {}).get("embedded_ingredients"),
+            oversized=(build or {}).get("oversized"))
 
         await card.set_phase("Publishing…")
         _mark_delivering()
@@ -4159,6 +4177,7 @@ async def _plan_delivery(processor, *, job_id: str, task: str, report: str, stag
                          applied_notes: Optional[List[str]] = None,
                          suppressed_inputs: Optional[List[str]] = None,
                          embedded_ingredients: Optional[List[Tuple[str, str]]] = None,
+                         oversized: Optional[List[str]] = None,
                          ) -> Optional[Dict[str, Any]]:
     """F37 — the POKE. Hand the finished job's output back to the model and let IT decide what
     the user sees: which files ship, whether the full report is posted, and what the message says.
@@ -4184,6 +4203,8 @@ async def _plan_delivery(processor, *, job_id: str, task: str, report: str, stag
                " — EXTRA: not in the declared deliverables, the build made it on its own")
             for s in staged)
         manifest_block = _DELIVERY_MANIFEST_BLOCK.format(manifest=manifest)
+    elif oversized:
+        manifest_block = ""     # "none were built" would contradict the too-big block below
     else:
         manifest_block = _DELIVERY_NO_FILES_BLOCK
     if suppressed_inputs:
@@ -4195,6 +4216,9 @@ async def _plan_delivery(processor, *, job_id: str, task: str, report: str, stag
         manifest_block += _DELIVERY_EMBEDDED_BLOCK.format(
             names=", ".join(dict.fromkeys(
                 f"{name} (inside {owner})" for name, owner in embedded_ingredients)))
+    if oversized:
+        manifest_block += _DELIVERY_OVERSIZED_BLOCK.format(
+            names=", ".join(oversized), limit=config.artifact_max_mb)
 
     plan: Dict[str, Any] = {}
 

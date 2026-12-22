@@ -9,8 +9,12 @@ All notable changes to this project will be documented in this file.
 ### ✨ Added
 
 - **The bot can post videos.** An mp4 it builds in the sandbox, in a reply or a background job, is
-  now delivered instead of rejected (25 MB per-file limit, as for other files). The bot is also
-  told which file types it can post, so it picks a format Slack supports.
+  now delivered instead of rejected. The bot is also told which file types it can post, so it
+  picks a format Slack supports.
+- **Files up to 100 MB can be posted** (was 25 MB). The bot knows the limit while it works, and if
+  a background job's file still comes out too big, it says so instead of leaving it out silently.
+  `ARTIFACT_MAX_MB` changes the limit. A posted file over 50 MB can't be reopened for edits later,
+  because OpenAI's sandbox takes 50 MB at most.
 
 ### 🐛 Fixed
 

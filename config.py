@@ -1242,11 +1242,13 @@ class BotConfig:
     # ones it cites get published, and this bounds a runaway loop from flooding the thread.
     artifact_max_files: int = field(default_factory=lambda: max(1, int(os.getenv("ARTIFACT_MAX_FILES", "4"))))
     # Per-file size ceiling for an outbound artifact. Slack's own limit is far higher; this is
-    # our guard against uploading something absurd. Oversized artifacts are dropped with a note.
-    artifact_max_mb: int = field(default_factory=lambda: max(1, int(os.getenv("ARTIFACT_MAX_MB", "25"))))
+    # our guard against uploading something absurd. The model is told the number up front
+    # (prompts.POSTABLE_FILES_NOTE), and a job's delivery is told when a file was held back for it.
+    artifact_max_mb: int = field(default_factory=lambda: max(1, int(os.getenv("ARTIFACT_MAX_MB", "100"))))
     # Ceiling for an INBOUND mount into the sandbox. It matches the document pipeline's own
-    # admission limit (DocumentHandler.max_document_size, 50MB) — anything we already read we
-    # must also be able to mount — and is unrelated to the outbound artifact cap above.
+    # admission limit (DocumentHandler.max_document_size, 50MB) and cannot go higher: OpenAI
+    # refuses a container upload over 50MB (probed 2026-12-21). So a file we post above this size
+    # can never be mounted again, which the model is told (prompts.POSTABLE_FILES_NOTE).
     mount_max_mb: int = field(default_factory=lambda: max(1, int(os.getenv("MOUNT_MAX_MB", "50"))))
     # Outbound allowlist by extension. Deliberately excludes executables and macro-enabled Office
     # formats (.xlsm/.docm) — the bot must not hand anyone active content. `zip` IS allowed: a
