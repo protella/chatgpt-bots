@@ -865,7 +865,7 @@ def _capture_hosted_carry(hosted_carry_sink: Optional[List[str]], item: Any) -> 
 
 def _capture_code_interpreter_call(function_call_sink: Optional[List[Dict[str, Any]]],
                                    item: Any) -> None:
-    """Hand one finished `code_interpreter_call` to the tool loop, to be replayed as it came.
+    """Hand one finished `code_interpreter_call` to the tool loop, to be replayed next round.
 
     The loop is stateless (store=False): without the item itself the next round has no record
     that any code ran, and a build job starts over. Whatever the item's status — a failed run

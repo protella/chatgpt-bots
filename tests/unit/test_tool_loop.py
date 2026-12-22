@@ -3,13 +3,17 @@
 All stubbed I/O: no live Slack, no live OpenAI, no legacy suite.
 """
 import asyncio
+import base64
 import copy
+import io
+import random
 from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from openai.types.responses import ResponseCodeInterpreterToolCall
+from PIL import Image
 
 from config import config
 from message_processor.tool_registry import ToolContext, ToolRegistry, serialize_tool_result
@@ -2350,10 +2354,17 @@ class TestSandboxCallsReplayBetweenRounds:
     @pytest.mark.parametrize("layout", ["legacy", "channel"])
     @pytest.mark.parametrize("streaming", [False, True])
     async def test_a_rounds_sandbox_call_reaches_the_next_request_whole(self, streaming, layout):
+        # Noise, so the PNG is over the 1 MiB the API allows inside the call itself.
+        png = io.BytesIO()
+        Image.frombytes("RGB", (640, 640), random.Random(1).randbytes(640 * 640 * 3)).save(
+            png, "PNG")
+        frame = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
+        assert len(frame) > 1_048_576
         sandbox = {"type": "code_interpreter_call", "id": "ci_1", "container_id": "cntr_1",
                    "status": "completed", "code": "render('scene_1')",
                    "outputs": [{"type": "logs", "logs": "scene_1 rendered"},
-                               {"type": "image", "url": "data:image/png;base64,AA"}]}
+                               {"type": "image", "url": frame},
+                               {"type": "image", "url": "data:image/png;base64,AA=="}]}
         client = _HostedRoundsSelf([
             [ResponseCodeInterpreterToolCall.model_validate(sandbox), _fc("c1")],
             [_fc("c2")],
@@ -2377,14 +2388,23 @@ class TestSandboxCallsReplayBetweenRounds:
 
         assert "code_interpreter_call.outputs" in client.requests[0]["include"]
         second, third = client.requests[1]["input"], client.requests[2]["input"]
-        assert second[1] == sandbox
+        # The call keeps its code and printed output; the picture follows as an ordinary image.
+        assert second[1] == {**sandbox, "outputs": [
+            sandbox["outputs"][0],
+            {"type": "logs", "logs": "[displayed image 1, shown below]"},
+            {"type": "logs", "logs": "[displayed image 2, shown below]"}]}
         assert [m.get("type") for m in second[1:]] == [
-            "code_interpreter_call", "function_call", "function_call_output"]
+            "code_interpreter_call", "function_call", "function_call_output", None]
+        assert second[4]["role"] == "user"
+        assert second[4]["content"][1:3] == [
+            {"type": "input_text", "text": "Image 1:"}, {"type": "input_image", "image_url": frame}]
+        # One the vision path refuses is named, not dropped in silence.
+        assert "Image 2: cannot be shown again" in second[4]["content"][3]["text"]
         assert second[2]["call_id"] == second[3]["call_id"] == "c1"
         assert dispatched == [{"x": 1}, {"x": 1}]           # c1 and c2, never the sandbox call
         assert len(client.requests) == 3
         assert [m.get("type") for m in third[1:]] == [
-            "code_interpreter_call", "function_call", "function_call_output",
+            "code_interpreter_call", "function_call", "function_call_output", None,
             "function_call", "function_call_output"]
 
 

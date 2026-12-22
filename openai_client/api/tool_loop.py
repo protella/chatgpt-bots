@@ -16,11 +16,13 @@ tools run, and only the final round's text reaches the user.
 """
 from __future__ import annotations
 
+import base64
 import sys
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, cast
 
 from config import config
 from logger import setup_logger
+from message_processor.ingestion.image_validation import ensure_api_compatible
 from message_processor.message_markers import join_segments
 from openai_client.container_errors import (adoption_blocked, demote_container_tools,
                                             pin_container_tools, wedged_container_ids)
@@ -222,11 +224,15 @@ def _replay_round_items(sink: List[Dict[str, Any]], input_items: List[Dict[str, 
     function_call_output earns a 400 on the next request."""
     # Replay in encounter order — reasoning models require their reasoning items to
     # precede the paired function_call when the conversation is replayed statelessly. Sandbox
-    # calls go back exactly as they came: they already ran, so they are never a local call pair.
+    # calls already ran, so they go back as their own items, never as a local call pair.
+    sandbox_images: List[str] = []
     for entry in sink:
         if entry.get("type") in ("reasoning", "code_interpreter_call"):
-            if entry.get("item"):
-                input_items.append(entry["item"])
+            item = entry.get("item")
+            if item and entry["type"] == "code_interpreter_call":
+                item = _without_images(item, sandbox_images)
+            if item:
+                input_items.append(item)
             continue
         input_items.append({
             "type": "function_call",
@@ -241,6 +247,7 @@ def _replay_round_items(sink: List[Dict[str, Any]], input_items: List[Dict[str, 
         })
 
     _replay_hosted_carry(input_items, hosted_carry)
+    _replay_sandbox_images(input_items, sandbox_images)
 
     # `view_image` re-attaches an EARLIER thread image (whose pixels never rode this turn — only
     # the answered message's attachments become input_image parts). Drain what it staged into ONE
@@ -262,6 +269,50 @@ def _replay_round_items(sink: List[Dict[str, Any]], input_items: List[Dict[str, 
             content.extend(reservation.get("parts") or [])
         if content:
             input_items.append({"role": "user", "content": content})
+
+
+_SANDBOX_IMAGES_HEADER = "Images your sandbox code displayed in the previous step:"
+
+
+def _without_images(item: Dict[str, Any], images: List[str]) -> Dict[str, Any]:
+    """The sandbox call with its displayed images moved out into ``images``.
+
+    An image output cannot be replayed inside the call: the API caps its data URL at 1 MiB (a
+    1080p frame is over that; prod 2026-12-21, a video job died on one) and looks the item up on
+    its side. As an ordinary `input_image` the same picture has neither limit. Printed output
+    stays in the call, where the API already caps what the sandbox returns at 100,000 chars. A
+    numbered line takes each image's place, so the model knows which run displayed it."""
+    outputs: List[Dict[str, Any]] = []
+    for output in item.get("outputs") or []:
+        if output.get("type") == "image" and output.get("url"):
+            images.append(output["url"])
+            output = {"type": "logs", "logs": f"[displayed image {len(images)}, shown below]"}
+        outputs.append(output)
+    return {**item, "outputs": outputs} if "outputs" in item else item
+
+
+def _replay_sandbox_images(input_items: List[Dict[str, Any]], images: List[str]) -> None:
+    """Show the model the images its sandbox code displayed, as one user message after the call
+    pairs (same placement and role as the hosted carry). Each goes through the vision path's own
+    compatibility check, which shrinks a frame over the API's pixel budget."""
+    if not images:
+        return
+    parts: List[Dict[str, Any]] = [{"type": "input_text", "text": _SANDBOX_IMAGES_HEADER}]
+    for number, url in enumerate(images, 1):
+        if url.startswith("data:"):
+            try:
+                raw, mime = ensure_api_compatible(base64.b64decode(url.partition(",")[2]))
+            except ValueError:
+                raw, mime = None, "not base64"
+            if raw is None:
+                logger.info(f"Sandbox image not carried into the next round: {mime}")
+                parts.append({"type": "input_text",
+                              "text": f"Image {number}: cannot be shown again ({mime})."})
+                continue
+            url = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+        parts += [{"type": "input_text", "text": f"Image {number}:"},
+                  {"type": "input_image", "image_url": url}]
+    input_items.append({"role": "user", "content": parts})
 
 
 _HOSTED_CARRY_HEADER = ("Results from the hosted tools you ran in the previous step (external "
