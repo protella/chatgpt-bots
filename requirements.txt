@@ -1336,9 +1336,9 @@ numpy==2.5.5 \
     # via
     #   pandas
     #   pandas-stubs
-openai==3.74.1 \
-    --hash=sha256:9ec74ea45877387c6eb84c18eeedf2b7ca1327cd164d1a3abe1cb0d36cd28c6a \
-    --hash=sha256:d929e767ec9f855e329778ec1d2b10e6620808d7abe2665a70612ce3c33f63ba
+openai==3.76.1 \
+    --hash=sha256:04d08c01d7ed55cee7adb92476b4832f17f153e361acd8c7beb7f719cde89201 \
+    --hash=sha256:7f19d5b371e35f9b95d78b1c2102ce50081dae78ff322d920bdc5b1a9de25eb8
     # via -r requirements.in
 openpyxl==3.1.5 \
     --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2 \
@@ -1940,9 +1940,9 @@ truststore==0.10.5 \
     # via
     #   httpcore2
     #   httpx2
-types-croniter==8.0.0.20261217 \
-    --hash=sha256:2da6e8a276d6fc89a63e1411c60b17b95bbe193d39c5a8801cc20f844cfaade5 \
-    --hash=sha256:390fc949c10e22a7b154d20cdfdba42e7845df0bb78b84fa9b99f9f020a3334a
+types-croniter==8.0.1.20261223 \
+    --hash=sha256:156434da96f590062c750a9cdb03fb7994552f5c857936f58e64ba2a822291d7 \
+    --hash=sha256:790eccd8ec1812979239361ac4a5a0014a6b00eb1b730d23208c2bf3b89169b4
     # via -r requirements.in
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
