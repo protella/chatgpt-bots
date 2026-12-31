@@ -256,9 +256,24 @@ async def test_a_threads_only_channel_keeps_a_scheduled_post_in_the_thread():
     """A scheduled post is still a post: it does not get to route around a setting a live reply
     obeys."""
     ctx = _ctx(channel_post_allowed=False)
-    await st.execute_schedule_message(
+    result = await st.execute_schedule_message(
         ctx, {"text": "cake", "post_at": FUTURE_EPOCH, "thread": False})
     assert _slack(ctx).chat_scheduleMessage.await_args.kwargs["thread_ts"] == "1700000000.000100"
+    assert "Reply placement" in result["message"], "the model must learn WHY it is in a thread"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ctx_kwargs, args", [
+    ({"channel_post_allowed": True}, {"thread": False}),
+    ({"channel_post_allowed": False}, {"thread": True}),
+    ({"channel_post_allowed": False}, {}),
+    ({"channel": DM, "channel_post_allowed": False}, {"thread": False}),
+], ids=["allowed", "asked-for-thread", "thread-by-default", "dm"])
+async def test_the_placement_setting_is_only_blamed_when_it_decided(ctx_kwargs, args):
+    result = await st.execute_schedule_message(
+        _ctx(**ctx_kwargs), {"text": "cake", "post_at": FUTURE_EPOCH, **args})
+    assert result["ok"] is True
+    assert "Reply placement" not in result["message"]
 
 
 @pytest.mark.asyncio

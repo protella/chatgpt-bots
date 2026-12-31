@@ -266,7 +266,8 @@ def get_schedule_message_schema() -> Dict[str, Any]:
                         "Where it lands. Defaults to this thread when the request came from one, "
                         "and to the top level otherwise. Pass false to put a reminder at the top "
                         "level of the channel where it is hard to miss; pass true to keep it "
-                        "inside the thread it belongs to."
+                        "inside the thread it belongs to. A channel can be set to keep you in "
+                        "threads; then it lands in one either way, and the result says so."
                     ),
                 },
             },
@@ -325,8 +326,19 @@ def get_cancel_scheduled_message_schema() -> Dict[str, Any]:
 
 # --- executors -----------------------------------------------------------------------------
 
-def _thread_for(ctx: ToolContext, requested: Any) -> Optional[str]:
-    """The thread_ts a scheduled post should carry, or None for the top level.
+# The reason goes back with the result because the model cannot see it otherwise: it asked for the
+# top level, got a thread, and once told the person that Slack had done it.
+_KEPT_IN_THREAD = (
+    "It is queued in the THREAD, not at the channel's top level, because this channel's \"Reply "
+    "placement\" setting keeps your posts in threads. That is this channel's setting, not a Slack "
+    "problem: scheduling it again, or being asked from the main channel, lands in a thread too. "
+    "If they wanted it in the main channel, tell them the setting is why and let them choose: "
+    "keep it in the thread, call it off, or change the setting.")
+
+
+def _thread_for(ctx: ToolContext, requested: Any) -> Tuple[Optional[str], bool]:
+    """(the thread_ts a scheduled post should carry or None for the top level, whether the
+    channel's settings are what put it in a thread).
 
     Default = where this turn's own reply would go: inside the thread when the request came from
     one (`thread_ts` differs from the triggering message), at the top level otherwise. An explicit
@@ -341,9 +353,10 @@ def _thread_for(ctx: ToolContext, requested: Any) -> Optional[str]:
     if not wanted:
         meta = getattr(getattr(ctx, "message", None), "metadata", None) or {}
         if meta.get("channel_post_allowed") is False and thread_ts:
-            return str(thread_ts)
-        return None
-    return str(thread_ts) if thread_ts else None
+            # A DM is stamped False too, but it has no placement setting to blame.
+            return str(thread_ts), not getattr(ctx, "is_dm", False)
+        return None, False
+    return (str(thread_ts) if thread_ts else None), False
 
 
 async def execute_schedule_message(ctx: ToolContext, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -362,7 +375,7 @@ async def execute_schedule_message(ctx: ToolContext, args: Dict[str, Any]) -> Di
     # cast-free: `failure is None` is the branch where _resolve_post_at returned an epoch.
     post_at = int(epoch or 0)
 
-    thread_ts = _thread_for(ctx, args.get("thread"))
+    thread_ts, kept_in_thread = _thread_for(ctx, args.get("thread"))
     # The same outbound hygiene every other post of ours gets (mrkdwn, mention encoding), so a
     # scheduled message does not read as the one bot post with raw markdown in it.
     body = text
@@ -396,12 +409,17 @@ async def execute_schedule_message(ctx: ToolContext, args: Dict[str, Any]) -> Di
         thread_root_ts=thread_ts)
 
     logger.info(f"Scheduled message {scheduled_id} in {channel_id} for {accepted_at} "
-                f"(requested by {ctx.user_id})")
+                f"(requested by {ctx.user_id})"
+                + (" — kept in a thread by the channel's placement setting"
+                   if kept_in_thread else ""))
+    message = ("It's queued with Slack and will post even if I restart. Tell them what "
+               "it will say and WHEN — including the time above in their own timezone — "
+               "so a mistake is caught now rather than when it posts.")
+    if kept_in_thread:
+        message = f"{message} {_KEPT_IN_THREAD}"
     return {"ok": True, "scheduled_message_id": scheduled_id, "channel": channel_id,
             "thread_ts": thread_ts, "text": text, **_when(accepted_at, zone_name),
-            "message": ("It's queued with Slack and will post even if I restart. Tell them what "
-                        "it will say and WHEN — including the time above in their own timezone — "
-                        "so a mistake is caught now rather than when it posts.")}
+            "message": message}
 
 
 def _entry(raw: Any, zone_name: Optional[str]) -> Optional[Dict[str, Any]]:

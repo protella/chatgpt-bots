@@ -225,6 +225,11 @@ async def execute_set_channel_participation(ctx: ToolContext, args: Dict[str, An
             ctx.channel_id, updated_by=ctx.user_id, **write)
 
     after = _effective(await ctx.db.get_channel_settings_async(ctx.channel_id))
+    # This turn's allowance was stamped at admission. Refresh it, or "allow channel replies and
+    # schedule this in the main channel" would still be held to the setting it just replaced.
+    metadata = getattr(msg, "metadata", None)
+    if placement is not None and isinstance(metadata, dict):
+        metadata["channel_post_allowed"] = after["placement"] == "channel_allowed"
     result = {"ok": True, "old": before, "new": after,
               "confirmation": _confirmation_line(before, after,
                                                  policy_changed=(policy_given and

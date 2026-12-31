@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.5.7] - 2026-12-31
+
+### 🐛 Fixed
+
+- **Scheduled posts give the real reason when they land in a thread.** In a channel set to thread
+  replies only, a post scheduled for the main channel goes into the thread instead. The bot used to
+  blame Slack for that. It now says the channel's "Reply placement" setting is why.
+- **Changing that setting takes effect right away.** Asking the bot to allow main-channel posts and
+  schedule one in the same message now works.
+
+### 🔧 Changed
+
+- **Dependencies:** openai 3.77.0, httpx2 and httpcore2 2.18.4, types-croniter 8.0.1.20261223.
+
 ## [3.5.6] - 2026-12-21
 
 ### ✨ Added

@@ -7,6 +7,7 @@ effective-settings resolution (including NULL reply_in_channel inheriting the gl
 default), and the confirmation line. The DB is mocked; no real API/DB calls.
 """
 import pytest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from config import config
@@ -162,7 +163,11 @@ async def test_placement_only_write_leaves_participation_untouched():
     before = {"participation_level": "on", "reply_in_channel": True}
     after = {"participation_level": "on", "reply_in_channel": False}
     db = _db(before=before, after=after)
-    res = await execute_set_channel_participation(_ctx(db), {"placement": "threads_only"})
+    message = SimpleNamespace(metadata={"channel_post_allowed": True})
+    res = await execute_set_channel_participation(
+        _ctx(db, message=message), {"placement": "threads_only"})
+    # The rest of this same turn has to obey the new setting, not the one stamped at admission.
+    assert message.metadata["channel_post_allowed"] is False
     kwargs = db.set_channel_settings_async.await_args.kwargs
     assert kwargs["reply_in_channel"] is False
     assert "participation_level" not in kwargs and "response_mode" not in kwargs
